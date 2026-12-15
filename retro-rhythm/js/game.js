@@ -5,8 +5,13 @@ import { Backing } from './arrange.js';
 const COLS = 4;
 const KEYS = { KeyD: 0, KeyF: 1, KeyJ: 2, KeyK: 3 };
 const KEY_LABELS = ['D', 'F', 'J', 'K'];
-// 跟別踩白塊一樣不分等級：點中就得分。hitY 只是內部用來對齊音樂的位置，畫面上不顯示
-const HIT = { pts: 100, color: '#b8902e' };
+// 判定看點下去的時機和音樂拍子差多少（hitY 是對齊音樂的位置，畫面上不畫線，方塊到時會發光提示）
+const JUDGE = [
+  { name: '完美', beats: 0.25, min: 120, pts: 100, color: '#b8902e', key: 'perfect' },
+  { name: '很好', beats: 0.5, min: 220, pts: 70, color: '#1f4e4a', key: 'great' },
+  { name: '不錯', beats: Infinity, min: Infinity, pts: 40, color: '#5f6b63', key: 'good' },
+];
+const HIT = JUDGE[0];
 // 分數達到門檻就加速（每階 +8%）
 const SPEED_TIERS = [1500, 3500, 6000, 9000, 12500];
 const SPEED_STEP = 0.08;
@@ -193,10 +198,10 @@ export class TileGame {
       if (y == null || (y >= visTop - 40 && y <= bottom + 60)) { target = t; break; }
     }
     if (!target) { this.wrongTap(col, y ?? this.H * 0.8); return false; }
-    const j = HIT;
+    const j = this.judge(now - target.t);
     target.state = 'hit';
     target.fx = performance.now();
-    this.stats.perfect++;
+    this.stats[j.key]++;
     this.stats.judged++;
     this.stats.combo++;
     this.stats.maxCombo = Math.max(this.stats.maxCombo, this.stats.combo);
@@ -279,6 +284,11 @@ export class TileGame {
   multiplier() { return 1 + Math.min(10, Math.floor(this.stats.combo / 10)) * 0.1; }
   earlyWindow() { return this.hitY / this.speed; } // 方塊從畫面頂端進來起就能點
 
+  judge(delta) {
+    const d = Math.abs(delta);
+    return JUDGE.find(j => d <= Math.max(j.min, j.beats * this.chart.beatMs));
+  }
+
   // 畫面上看得到的上下緣（點擊方塊最高一拍）
   visSpan(t, now) {
     const [top, bottom] = this.span(t, now);
@@ -287,15 +297,16 @@ export class TileGame {
 
   pushStats(miss = false) {
     const s = this.stats;
-    const acc = s.judged ? (s.perfect + s.great + s.good) / s.judged : 1;
+    const acc = s.judged ? (s.perfect + s.great * 0.7 + s.good * 0.4) / s.judged : 1;
     this.onStats?.({ ...s, acc, stars: this.stars, progress: Math.min(1, this.playT / this.durationMs), speed: this.rate, miss });
   }
 
   burst(x, y, j) {
     const now = performance.now();
-    this.fx.push({ kind: 'ring', x, y, at: now, color: j.color, size: 1.3 });
+    this.fx.push({ kind: 'ring', x, y, at: now, color: j.color, size: j === HIT ? 1.4 : 1 });
+    this.floatText(x, y - 30, j.name, j.color);
     if (this.rm) return;
-    const n = 12;
+    const n = j === HIT ? 14 : 8;
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const v = 0.25 + Math.random() * 0.45;
@@ -473,6 +484,21 @@ export class TileGame {
       g.fillStyle = C.keyEdge;
       rr(g, x + 6, y + 4, w - 12, 3, 2);
       g.fill();
+      // 到了「完美」的時機就發光，提示現在點最好
+      const d = Math.abs(now - t.t);
+      const perfectMs = Math.max(JUDGE[0].min, JUDGE[0].beats * this.chart.beatMs);
+      if (d <= perfectMs * 1.4) {
+        const k = 1 - d / (perfectMs * 1.4);
+        g.save();
+        g.shadowColor = C.hit;
+        g.shadowBlur = 24 * k;
+        g.strokeStyle = C.hit;
+        g.globalAlpha = 0.4 + 0.6 * k;
+        g.lineWidth = 3 + 3 * k;
+        rr(g, x + 1.5, y + 1.5, w - 3, h - 3, 8);
+        g.stroke();
+        g.restore();
+      }
       // 導引：第一顆方塊的提示
       if (i === 0 && t.state === 'live' && now < t.t + 50) {
         const pulse = 0.5 + 0.5 * Math.sin(real / 160);

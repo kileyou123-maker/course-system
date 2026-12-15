@@ -673,3 +673,6 @@ input[aria-invalid=true] { border-color: var(--rouge) !important; background: #f
 
 .res-stats { grid-template-columns: repeat(4, 1fr); }
 @media (max-width: 420px) { .res-stats { grid-template-columns: repeat(2, 1fr); } }
+
+.res-stats { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 420px) { .res-stats { grid-template-columns: repeat(3, 1fr); } }
