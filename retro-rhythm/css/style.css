@@ -670,3 +670,6 @@ input[aria-invalid=true] { border-color: var(--rouge) !important; background: #f
   animation: hintpulse 1.2s ease-in-out infinite;
 }
 @keyframes hintpulse { 50% { transform: translateX(-50%) scale(1.06); } }
+
+.res-stats { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 420px) { .res-stats { grid-template-columns: repeat(2, 1fr); } }

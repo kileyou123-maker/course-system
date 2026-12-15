@@ -5,11 +5,8 @@ import { Backing } from './arrange.js';
 const COLS = 4;
 const KEYS = { KeyD: 0, KeyF: 1, KeyJ: 2, KeyK: 3 };
 const KEY_LABELS = ['D', 'F', 'J', 'K'];
-const JUDGE = [
-  { name: '完美', ms: 80, pts: 100, color: '#b8902e' },
-  { name: '很好', ms: 150, pts: 70, color: '#1f4e4a' },
-  { name: '不錯', ms: Infinity, pts: 40, color: '#5f6b63' },
-];
+// 跟別踩白塊一樣不分等級：點中就得分。hitY 只是內部用來對齊音樂的位置，畫面上不顯示
+const HIT = { pts: 100, color: '#b8902e' };
 // 分數達到門檻就加速（每階 +8%）
 const SPEED_TIERS = [1500, 3500, 6000, 9000, 12500];
 const SPEED_STEP = 0.08;
@@ -163,7 +160,7 @@ export class TileGame {
     const col = KEYS[e.code];
     if (col == null || e.repeat || e.target.closest?.('input, button')) return;
     e.preventDefault();
-    this.press(col, this.hitY - 20, 'key' + col);
+    this.press(col, null, 'key' + col);
   }
 
   keyup(e) {
@@ -185,42 +182,38 @@ export class TileGame {
   press(col, y, pointerId) {
     if (this.ended || this.paused) return false;
     const now = this.now();
-    // 找該欄最早尚未處理、而且真的點到的方塊（點在方塊上，或方塊已到判定線附近）
-    // 不能只看欄位，否則在同一欄連點會把上面還沒下來的方塊一個個消掉
-    const late = this.lateWindow();
+    // 方塊只要還在畫面上，點到它就算數（y 為 null 表示鍵盤：打該欄最下面那塊）
     let target = null;
     for (let i = this.cursor; i < this.tiles.length; i++) {
       const t = this.tiles[i];
       if (t.t - now > this.earlyWindow()) break;
-      if (t.state !== 'live' || t.col !== col || now - t.t > late) continue;
-      const [top, bottom] = this.span(t, now);
-      const visTop = t.hold ? top : Math.max(top, bottom - this.chart.beatMs * this.speed);
-      const onTile = y >= visTop - 40 && y <= bottom + 60;
-      const nearLine = Math.abs(now - t.t) <= 220;
-      if (onTile || nearLine) target = t;
-      break; // 只看這一欄最下面那塊，上面的要等它下來
+      if (t.state !== 'live' || t.col !== col) continue;
+      const [visTop, bottom] = this.visSpan(t, now);
+      if (bottom < 0) continue;
+      if (y == null || (y >= visTop - 40 && y <= bottom + 60)) { target = t; break; }
     }
-    if (!target) { this.wrongTap(col, y); return false; }
-    const delta = now - target.t;
-    const j = JUDGE.find(j => Math.abs(delta) <= j.ms);
+    if (!target) { this.wrongTap(col, y ?? this.H * 0.8); return false; }
+    const j = HIT;
     target.state = 'hit';
     target.fx = performance.now();
-    this.stats[['perfect', 'great', 'good'][JUDGE.indexOf(j)]]++;
+    this.stats.perfect++;
     this.stats.judged++;
     this.stats.combo++;
     this.stats.maxCombo = Math.max(this.stats.maxCombo, this.stats.combo);
     const gained = Math.round(j.pts * this.multiplier());
     this.stats.score += gained;
     this.playTile(target, now);
-    buzz(j === JUDGE[0] ? 12 : 8);
+    buzz(12);
     const cx = (col + 0.5) * this.colW;
-    const [top, bottom] = this.span(target, now);
-    const cy = Math.min(Math.max(y, top), bottom);
+    const [visTop, bottom] = this.visSpan(target, now);
+    const cy = Math.min(Math.max(y ?? bottom - 20, visTop), Math.min(bottom, this.H - 10));
     this.burst(cx, cy, j);
-    this.beams.push({ col, at: performance.now(), color: j.color });
+    this.beams.push({ col, y: cy, at: performance.now(), color: j.color });
     this.fx.push({ kind: 'plus', x: cx + this.colW * 0.28, y: cy - 6, text: '+' + gained, at: performance.now() });
     this.afterHit();
     if (target.hold) {
+      target.pressY = cy;
+      target.holdT0 = target.t - (this.hitY - cy) / this.speed; // 方塊底部經過手指的時間
       target.holdPts = gained;
       target.held = 0;
       target.state = 'holding';
@@ -239,20 +232,20 @@ export class TileGame {
 
   releaseHold(t, now) {
     if (t.state !== 'holding') return;
-    const done = now >= t.t + t.dur - this.chart.beatMs * 0.3;
+    const done = now >= t.holdT0 + t.dur - this.chart.beatMs * 0.3;
     t.state = 'hit';
     t.fx = performance.now();
-    t.fill = done ? 1 : Math.min(1, Math.max(0.05, (now - t.t) / t.dur));
+    t.fill = done ? 1 : Math.min(1, Math.max(0.05, (now - t.holdT0) / t.dur));
     const cx = (t.col + 0.5) * this.colW;
     if (done) {
       const bonus = Math.round(60 * this.multiplier());
       this.stats.score += bonus;
       t.holdPts = (t.holdPts || 0) + bonus;
-      this.floatText(cx, this.hitY - 70, `長按 +${t.holdPts}`, C.keyEdge, 1.15);
-      this.burst(cx, this.hitY - 20, JUDGE[0]);
+      this.floatText(cx, t.pressY - 70, `長按 +${t.holdPts}`, C.keyEdge, 1.15);
+      this.burst(cx, t.pressY - 20, HIT);
       buzz(20);
     } else if (t.holdPts) {
-      this.floatText(cx, this.hitY - 60, `+${t.holdPts}`, C.keyEdge);
+      this.floatText(cx, t.pressY - 60, `+${t.holdPts}`, C.keyEdge);
     }
     this.pushStats();
   }
@@ -284,21 +277,25 @@ export class TileGame {
   }
 
   multiplier() { return 1 + Math.min(10, Math.floor(this.stats.combo / 10)) * 0.1; }
-  earlyWindow() { return this.hitY / this.speed; } // 整個可見範圍都能點
-  lateWindow() { return Math.max(160, this.chart.beatMs * 0.4); }
+  earlyWindow() { return this.hitY / this.speed; } // 方塊從畫面頂端進來起就能點
+
+  // 畫面上看得到的上下緣（點擊方塊最高一拍）
+  visSpan(t, now) {
+    const [top, bottom] = this.span(t, now);
+    return [t.hold ? top : Math.max(top, bottom - this.chart.beatMs * this.speed), bottom];
+  }
 
   pushStats(miss = false) {
     const s = this.stats;
-    const acc = s.judged ? (s.perfect + s.great * 0.7 + s.good * 0.4) / s.judged : 1;
+    const acc = s.judged ? (s.perfect + s.great + s.good) / s.judged : 1;
     this.onStats?.({ ...s, acc, stars: this.stars, progress: Math.min(1, this.playT / this.durationMs), speed: this.rate, miss });
   }
 
   burst(x, y, j) {
     const now = performance.now();
-    this.fx.push({ kind: 'ring', x, y, at: now, color: j.color, size: j === JUDGE[0] ? 1.4 : 1 });
-    this.floatText(x, y - 30, j.name, j.color);
+    this.fx.push({ kind: 'ring', x, y, at: now, color: j.color, size: 1.3 });
     if (this.rm) return;
-    const n = j === JUDGE[0] ? 14 : 8;
+    const n = 12;
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const v = 0.25 + Math.random() * 0.45;
@@ -323,33 +320,35 @@ export class TileGame {
     }
     const now = this.now();
     if (!this.ended) this.backing.update(now, this.rate);
-    // 未點到的方塊越過判定線
-    const late = this.lateWindow();
+    // 方塊完全離開畫面底部才算漏掉（長按方塊是開頭離開畫面就來不及）
     while (this.cursor < this.tiles.length) {
       const t = this.tiles[this.cursor];
-      if (t.state === 'live' && now - t.t > late) {
-        t.state = 'missed';
-        t.fx = real;
-        this.registerMiss();
-        this.floatText((t.col + 0.5) * this.colW, this.hitY, '漏掉了', C.miss);
+      if (t.state === 'live') {
+        const [visTop, bottom] = this.visSpan(t, now);
+        if (t.hold ? bottom > this.H + 10 : visTop > this.H) {
+          t.state = 'missed';
+          t.fx = real;
+          this.registerMiss();
+          this.floatText((t.col + 0.5) * this.colW, this.H - 50, '漏掉了', C.miss);
+        }
       }
       if (t.state === 'live' || t.state === 'holding') break;
       this.cursor++;
     }
     // 長按進行中：加分與自動完成
     for (const [id, t] of this.holds) {
-      if (now >= t.t + t.dur) { this.holds.delete(id); this.releaseHold(t, now); continue; }
-      while (t.noteIdx < t.notes.length && now >= t.t + t.notes[t.noteIdx].off) {
+      if (now >= t.holdT0 + t.dur) { this.holds.delete(id); this.releaseHold(t, now); continue; }
+      while (t.noteIdx < t.notes.length && now >= t.holdT0 + t.notes[t.noteIdx].off) {
         const n = t.notes[t.noteIdx++];
         playNote(n.midi, { sustain: Math.max(0.3, n.dur / this.rate / 1000), vel: 0.8 });
       }
-      const beats = Math.floor((now - t.t) / this.chart.beatMs);
+      const beats = Math.floor((now - t.holdT0) / this.chart.beatMs);
       if (beats > t.held) {
         const pts = Math.round(20 * (beats - t.held) * this.multiplier());
         this.stats.score += pts;
         t.holdPts = (t.holdPts || 0) + pts;
         t.held = beats;
-        this.fx.push({ kind: 'ring', x: (t.col + 0.5) * this.colW, y: this.hitY, at: real, color: C.keyEdge, size: 0.6 });
+        this.fx.push({ kind: 'ring', x: (t.col + 0.5) * this.colW, y: t.pressY, at: real, color: C.keyEdge, size: 0.6 });
         buzz(6);
         this.afterHit(false);
       }
@@ -387,12 +386,12 @@ export class TileGame {
     this.beams = this.beams.filter(b => real - b.at < 380);
     for (const b of this.beams) {
       const k = (real - b.at) / 380;
-      const grad = g.createLinearGradient(0, hitY, 0, hitY - H * 0.7);
+      const grad = g.createLinearGradient(0, b.y, 0, b.y - H * 0.6);
       grad.addColorStop(0, C.hit);
       grad.addColorStop(1, 'rgba(226,196,110,0)');
       g.globalAlpha = (1 - k) * 0.55;
       g.fillStyle = grad;
-      g.fillRect(b.col * colW + colW * 0.1 * k, hitY - H * 0.7, colW * (1 - 0.2 * k), H * 0.7);
+      g.fillRect(b.col * colW + colW * 0.1 * k, b.y - H * 0.6, colW * (1 - 0.2 * k), H * 0.6);
       g.globalAlpha = 1;
     }
     // 點錯閃紅
@@ -403,16 +402,11 @@ export class TileGame {
       g.fillRect(f.col * colW, 0, colW, H);
       g.globalAlpha = 1;
     }
-    // 判定線
-    g.fillStyle = C.line;
-    g.globalAlpha = 0.35 + this.beatGlow * 0.5;
-    g.fillRect(0, hitY - 2 - this.beatGlow * 3, W, 4 + this.beatGlow * 6);
-    g.globalAlpha = 1;
     if (this.showKeys) {
       g.font = '700 20px Huninn, sans-serif';
       g.textAlign = 'center';
       g.fillStyle = '#b9b4a3';
-      for (let c = 0; c < COLS; c++) g.fillText(KEY_LABELS[c], (c + 0.5) * colW, hitY + 44);
+      for (let c = 0; c < COLS; c++) g.fillText(KEY_LABELS[c], (c + 0.5) * colW, H - 24);
     }
 
     // 加速時的速度線
@@ -448,7 +442,7 @@ export class TileGame {
       const h = Math.max(8, bottom - visTop - pad * 2);
       const y = visTop + pad;
       if (t.hold && t.state !== 'missed') {
-        const p = t.state === 'live' ? 0 : t.state === 'holding' ? Math.min(1, Math.max(0, (now - t.t) / t.dur)) : t.fill ?? 1;
+        const p = t.state === 'live' ? 0 : t.state === 'holding' ? Math.min(1, Math.max(0, (now - t.holdT0) / t.dur)) : t.fill ?? 1;
         this.drawHold(t, x, y, w, h, p, real);
         continue;
       }

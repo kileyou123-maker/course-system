@@ -175,10 +175,10 @@ export function showResult(song, s, { waitingRank = false, actions = [], best = 
   $('#resBoard').innerHTML = '';
   $('#resScore').textContent = '0';
   setTimeout(() => tweenNumber($('#resScore'), s.score, 1200), 250);
-  const acc = s.judged ? Math.round((s.perfect + s.great * 0.7 + s.good * 0.4) / s.judged * 100) : 0;
+  const acc = s.judged ? Math.round((s.perfect + s.great + s.good) / s.judged * 100) : 0;
   $('#resStats').innerHTML = [
-    ['完美', s.perfect], ['很好', s.great], ['不錯', s.good],
-    ['失誤', s.miss], ['最高連擊', s.maxCombo], ['準確率', acc + '%'],
+    ['命中', s.perfect + s.great + s.good], ['失誤', s.miss],
+    ['最高連擊', s.maxCombo], ['準確率', acc + '%'],
   ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('#resNote').textContent = waitingRank ? '等其他人打完，名次馬上公布' : '';
   const box = $('#resActions');
