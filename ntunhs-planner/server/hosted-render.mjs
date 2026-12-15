@@ -12,14 +12,26 @@ app.use((req,res,next)=>{
   res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"});
   next();
 });
+const ownOrigin = process.env.RENDER_EXTERNAL_URL || 'http://localhost:' + (process.env.PORT || 3001);
+const allowedOrigins = new Set([ownOrigin, 'https://kileyou123-maker.github.io']);
+app.use('/api', (req, res, next) => {
+  const origin = req.get('origin');
+  res.vary('Origin');
+  if (origin && allowedOrigins.has(origin)) {
+    res.set('Access-Control-Allow-Origin', origin);
+    res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(origin && allowedOrigins.has(origin) ? 204 : 403);
+  if (origin && !allowedOrigins.has(origin)) return res.status(403).json({error:'Cross-origin request refused'});
+  next();
+});
 app.get('/healthz', (_req,res)=>res.json({ok:true}));
 app.use('/api', express.raw({type:()=>true,limit:'1mb'}), async (req,res)=>{
   res.set('Cache-Control','no-store');
   const url = new URL(req.originalUrl, upstream);
   if(url.origin!==upstream || !routes.test(url.pathname)) return res.status(404).json({error:'Unknown API route'});
   if(!['GET','POST','PUT','DELETE'].includes(req.method)) return res.sendStatus(405);
-  const ownOrigin=process.env.RENDER_EXTERNAL_URL || 'http://localhost:'+ (process.env.PORT||3001);
-  if(req.method!=='GET' && req.get('origin') && req.get('origin')!==ownOrigin) return res.status(403).json({error:'Cross-origin request refused'});
   const headers={Accept:'application/json'};
   if(req.get('content-type')) headers['Content-Type']=req.get('content-type');
   if(req.get('authorization')) headers.Authorization=req.get('authorization');

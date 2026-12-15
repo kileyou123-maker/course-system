@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'ntunhs-planner/client/**'
+      - 'ntunhs-planner/server/hosted-render.mjs'
       - 'retro-rhythm/**'
       - '.github/workflows/ntunhs-pages.yml'
 permissions:
@@ -28,7 +29,7 @@ jobs:
         working-directory: ntunhs-planner/client
         env:
           VITE_BASE_PATH: /course-system/
-          VITE_API_BASE_URL: https://ntunhs-course-system-web.onrender.com
+          VITE_API_BASE_URL: https://ntunhs-planner.onrender.com
           VITE_BACKEND_MODE: upstream
       - name: Include retro rhythm game
         run: |

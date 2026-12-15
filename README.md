@@ -1,13 +1,13 @@
 # 北護智慧預選課與課程規劃系統 (NTUNHS Course Planner)
 
-本專案針對國立臺北護理健康大學現行「課程查詢系統」之痛點進行前後端重構與優化，主要網站應用位於 [`ntunhs-planner/`](./ntunhs-planner)，並已部署至正式環境：**[https://ntunhs-planner.onrender.com](https://ntunhs-planner.onrender.com)**。
+本專案針對國立臺北護理健康大學現行「課程查詢系統」之痛點進行前後端重構與優化，主要網站應用位於 [`ntunhs-planner/`](./ntunhs-planner)，並已部署至正式前端：**[GitHub Pages](https://kileyou123-maker.github.io/course-system/)**；[Render 備援網站與 API 代理](https://ntunhs-planner.onrender.com)。
 
 ## 系統架構圖
 
 ```mermaid
 flowchart LR
   User["使用者瀏覽器 / 手機 (RWD / Material UI)"] -->|"HTTPS / JSON"| Frontend["React 19 + MUI 前端"]
-  Frontend -->|"/api/* (AJAX + 300ms Debounce)"| Proxy["Render 同源代理 / 權限檢查"]
+  Frontend -->|"/api/* (AJAX + 300ms Debounce)"| Proxy["Render API 代理 / 權限檢查"]
   Proxy -->|"HTTPS"| Backend["原系統 Express API"]
   Backend -->|"Helmet + RateLimit + JWT + scrypt"| Auth["身份驗證與資安中介層"]
   Backend -->|"Parameterized SQL + 14-bit Bitmask"| DB[("SQLite 資料庫 (courses.db)")]
@@ -105,7 +105,9 @@ npm start
 ```
 啟動後可於瀏覽器開啟 `http://localhost:3001`。
 
-## 雲端部署（Render）
+## 雲端部署（GitHub Pages + Render）
+
+GitHub Pages 發布靜態 React 前端（`/course-system/`），API 請求統一經由 Render 代理，僅允許正式 Pages origin 與 Render 自身 origin。GitHub Pages 不執行後端程式或資料庫；保留 Render 備援入口。
 正式服務使用 GitHub 原倉庫 main 分支與 Render 新加坡免費 Web Service，保留原系統帳號及資料。
 - **Root Directory**：倉庫根目錄
 - **Build Command**：`cd ntunhs-planner && npm ci && npm --prefix client ci && VITE_BACKEND_MODE=upstream npm run build`
