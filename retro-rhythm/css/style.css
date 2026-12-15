@@ -661,3 +661,12 @@ input[aria-invalid=true] { border-color: var(--rouge) !important; background: #f
   .room .invite { display: none; }
   .room-more[open] { gap: 14px; }
 }
+
+/* 聲音沒開的提示 */
+.sound-hint {
+  position: fixed; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translateX(-50%); z-index: 50;
+  border: 0; border-radius: 999px; padding: 16px 28px; min-height: 58px; font: 700 20px var(--font-ui);
+  background: var(--rouge); color: #fff; box-shadow: 0 10px 30px -10px #000a; cursor: pointer;
+  animation: hintpulse 1.2s ease-in-out infinite;
+}
+@keyframes hintpulse { 50% { transform: translateX(-50%) scale(1.06); } }

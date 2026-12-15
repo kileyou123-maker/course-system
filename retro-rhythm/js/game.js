@@ -185,13 +185,20 @@ export class TileGame {
   press(col, y, pointerId) {
     if (this.ended || this.paused) return false;
     const now = this.now();
-    // 找該欄、畫面上可見、最早尚未處理的方塊
+    // 找該欄最早尚未處理、而且真的點到的方塊（點在方塊上，或方塊已到判定線附近）
+    // 不能只看欄位，否則在同一欄連點會把上面還沒下來的方塊一個個消掉
     const late = this.lateWindow();
     let target = null;
     for (let i = this.cursor; i < this.tiles.length; i++) {
       const t = this.tiles[i];
       if (t.t - now > this.earlyWindow()) break;
-      if (t.state === 'live' && t.col === col && now - t.t <= late) { target = t; break; }
+      if (t.state !== 'live' || t.col !== col || now - t.t > late) continue;
+      const [top, bottom] = this.span(t, now);
+      const visTop = t.hold ? top : Math.max(top, bottom - this.chart.beatMs * this.speed);
+      const onTile = y >= visTop - 40 && y <= bottom + 60;
+      const nearLine = Math.abs(now - t.t) <= 220;
+      if (onTile || nearLine) target = t;
+      break; // 只看這一欄最下面那塊，上面的要等它下來
     }
     if (!target) { this.wrongTap(col, y); return false; }
     const delta = now - target.t;

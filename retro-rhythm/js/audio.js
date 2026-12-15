@@ -30,13 +30,32 @@ function getCtx() {
   return ctx;
 }
 
+// iPhone 靜音開關會讓網頁音效沒聲音：告訴系統這是「播放音樂」，靜音開關就不會擋
+let sessionSet = false;
+function playbackSession() {
+  if (sessionSet) return;
+  sessionSet = true;
+  try {
+    if (navigator.audioSession) { navigator.audioSession.type = 'playback'; return; }
+    // 舊版 iOS：用手勢播放一段無聲音檔，也能切到播放模式
+    const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
+    a.loop = true;
+    a.setAttribute('playsinline', '');
+    a.volume = 0.01;
+    a.play().catch(() => { sessionSet = false; });
+  } catch { /* 不支援就算了 */ }
+}
+
 export function unlock() {
   try {
+    playbackSession();
     getCtx();
     if (ctx.state !== 'running') ctx.resume();
   } catch { /* 無法啟用音訊時遊戲照常進行 */ }
   return ctx;
 }
+
+export const soundOn = () => !!ctx && ctx.state === 'running';
 
 export const audioTime = () => (ctx ? ctx.currentTime : 0);
 const ready = () => ctx && ctx.state === 'running';

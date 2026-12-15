@@ -1,7 +1,7 @@
 // 入口：首頁、加入房間、單人練習、玩家流程
 import { songById } from './songs.js';
 import { joinRoom, normalizeCode } from './net.js';
-import { unlock, sfx } from './audio.js';
+import { unlock, sfx, soundOn } from './audio.js';
 import { $, show, screen, shake, spinnable, esc } from './ui.js';
 import { renderShelf, endPreview } from './shelf.js';
 import { runGame, stopGame, showResult, showRank } from './play.js';
@@ -110,11 +110,14 @@ $('#joinForm').onsubmit = e => {
   btn.classList.add('busy');
   btn.textContent = '連線中';
   $('#homeStatus').textContent = '';
-  const reset = () => { btn.disabled = false; btn.classList.remove('busy'); btn.textContent = '加入房間'; };
+  // 直接連線不通時會自動改走備用連線，讓使用者知道還在努力
+  const slow = setTimeout(() => { $('#homeStatus').textContent = '直接連線不通，正在改用備用連線…'; }, 3500);
+  const reset = () => { clearTimeout(slow); btn.disabled = false; btn.classList.remove('busy'); btn.textContent = '加入房間'; };
   try {
     link = joinRoom(code, { t: 'hello', name, avatar }, {
       onOpen() {
         reset();
+        $('#homeStatus').textContent = '';
         $('#waitMe').innerHTML = `<span class="check" aria-hidden="true"></span>${esc(avatar)} ${esc(name)}`;
         $('#waitSong').textContent = '等主持人選歌';
         $('#waitInfo').textContent = '主持人按下開始後，畫面會自動倒數。';
@@ -242,6 +245,16 @@ function playSolo() {
     },
   });
 }
+
+// 任何點擊都順便把聲音打開（手機鎖屏或等太久，聲音會被系統暫停）
+for (const type of ['pointerdown', 'touchend', 'click', 'keydown']) document.addEventListener(type, () => unlock(), { capture: true, passive: true });
+
+// 等待和遊戲時，聲音沒開就顯示提示按鈕
+setInterval(() => {
+  const need = ['wait', 'game'].includes(screen()) && !soundOn();
+  $('#soundHint').hidden = !need;
+}, 800);
+$('#soundHint').onclick = () => { unlock(); $('#soundHint').hidden = true; };
 
 // 介面按鈕的點擊聲
 document.addEventListener('pointerdown', e => {
