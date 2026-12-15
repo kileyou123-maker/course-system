@@ -127,15 +127,24 @@
         <p class="count-badge"><b id="playerCount">0</b> 位玩家</p>
       </div>
       <details class="room-more" id="roomMore">
-        <summary>邀請玩家與名單</summary>
-        <p class="muted">掃描加入，或輸入代碼</p>
-        <div class="qr" id="qr"></div>
-        <div class="invite-actions">
-          <button class="btn btn-primary small" id="copyInvite" disabled>複製邀請連結</button>
-          <button class="btn btn-ghost small" id="shareInvite" hidden>分享</button>
-        </div>
-        <a class="invite" id="inviteLink" target="_blank" rel="noopener"></a>
-        <ul class="chips" id="lobbyPlayers"></ul>
+        <summary><span class="when-closed">邀請玩家與名單</span><span class="when-open">收起</span></summary>
+        <section class="panel">
+          <h3>邀請</h3>
+          <div class="invite-row">
+            <div class="qr" id="qr"></div>
+            <div class="invite-actions">
+              <p class="muted">用手機相機掃描，或輸入上面的代碼</p>
+              <button class="btn btn-primary small" id="copyInvite" disabled>複製邀請連結</button>
+              <button class="btn btn-ghost small" id="shareInvite" hidden>分享</button>
+            </div>
+          </div>
+          <a class="invite" id="inviteLink" target="_blank" rel="noopener"></a>
+        </section>
+        <section class="panel">
+          <h3>玩家 <span id="playerCount2">0</span></h3>
+          <ul class="chips" id="lobbyPlayers"></ul>
+          <p class="muted empty-hint" id="emptyHint">還沒有人加入</p>
+        </section>
         <button class="btn-text close-room" data-back>關閉房間</button>
       </details>
     </aside>

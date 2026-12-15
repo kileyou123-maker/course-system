@@ -134,6 +134,8 @@ function refreshLobby(newId) {
   const list = $('#lobbyPlayers');
   const all = [...players.values()];
   list.innerHTML = all.map(p => `<li data-id="${esc(p.id)}" class="${p.online ? '' : 'gone'}" style="${p.id === newId ? '' : 'animation:none'}">${esc(p.avatar)} ${esc(p.name)}</li>`).join('');
+  $('#playerCount2').textContent = all.length;
+  $('#emptyHint').hidden = all.length > 0;
   const count = $('#playerCount');
   if (+count.textContent !== all.length) { count.textContent = all.length; pulse(count.parentElement, 'bump', 400); }
   const ready = all.some(p => p.online) && songId;

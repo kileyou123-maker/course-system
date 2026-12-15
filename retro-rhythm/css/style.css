@@ -633,3 +633,31 @@ input[aria-invalid=true] { border-color: var(--rouge) !important; background: #f
 }
 
 @media (max-width: 760px) { .live-top { justify-content: space-between; } .live-clock { text-align: left; } }
+
+/* 邀請與名單面板 */
+.room-more .when-open { display: none; }
+.room-more[open] .when-open { display: inline; }
+.room-more[open] .when-closed { display: none; }
+.panel { display: grid; gap: 10px; text-align: left; }
+.panel + .panel { border-top: 1px solid #00000014; padding-top: 14px; }
+.panel h3 { font-size: 20px; margin: 0; display: flex; align-items: center; gap: 8px; }
+.panel h3 span { font: 700 14px/1 var(--font-ui); background: var(--teal); color: var(--paper); border-radius: 999px; padding: 4px 10px; }
+.invite-row { display: flex; gap: 14px; align-items: center; }
+.invite-row .qr { margin: 0; padding: 8px; flex: none; min-height: 0; }
+.invite-row .qr img, .invite-row .qr canvas { width: 132px !important; height: 132px !important; }
+.invite-row .invite-actions { display: grid; gap: 8px; justify-content: stretch; flex: 1; }
+.invite-row .invite-actions .muted { font-size: 14px; margin: 0; }
+.panel .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; justify-content: stretch; }
+.panel .chips li { background: var(--terrazzo); border-radius: var(--radius-s); padding: 8px 10px; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.empty-hint { margin: 0; font-size: 15px; }
+.close-room { justify-self: center; margin-top: 4px; color: var(--rouge); }
+@media (min-width: 761px) {
+  .panel .chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .invite-row { flex-direction: column; }
+  .invite-row .qr img, .invite-row .qr canvas { width: 200px !important; height: 200px !important; }
+  .invite-row .invite-actions { width: 100%; }
+}
+@media (max-width: 760px) {
+  .room .invite { display: none; }
+  .room-more[open] { gap: 14px; }
+}
