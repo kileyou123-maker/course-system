@@ -19,7 +19,7 @@ const C = {
 };
 
 export class TileGame {
-  constructor(canvas, { chart, durationMs, startAt, onStats, onEnd, onCombo, onSpeed, onFever, onStar, reducedMotion = false }) {
+  constructor(canvas, { chart, durationMs, startAt, onStats, onEnd, onCombo, onSpeed, onStar, reducedMotion = false }) {
     this.cv = canvas;
     this.g = canvas.getContext('2d');
     this.chart = chart; // { tiles, beatMs, visibleBeats }
@@ -35,9 +35,7 @@ export class TileGame {
     this.resumeAt = null;
     this.onSpeed = onSpeed;
     this.backing = new Backing(chart.arr, { beatMs: chart.beatMs, lead: chart.lead });
-    this.onFever = onFever;
     this.onStar = onStar;
-    this.fever = false;
     this.beams = [];
     this.vignette = 0;
     // 三顆星門檻：依這首歌在遊戲時間內可彈的方塊數估算
@@ -133,6 +131,12 @@ export class TileGame {
   // 照原曲節奏彈出這塊的音：第一個音馬上響，後面的音對齊伴奏的拍子
   playTile(tile, now) {
     const at = audioTime();
+    if (tile.hold) {
+      const n = tile.notes[0];
+      tile.noteIdx = 1;
+      playNote(n.midi, { sustain: Math.max(0.3, n.dur / this.rate / 1000), vel: 0.9 });
+      return;
+    }
     tile.notes.forEach((n, i) => {
       const wait = i === 0 ? 0 : Math.max(0, tile.t + n.off - now) / this.rate / 1000;
       playNote(n.midi, { when: at + wait, sustain: Math.max(0.3, n.dur / this.rate / 1000), vel: i === 0 ? 0.9 : 0.75 });
@@ -210,6 +214,8 @@ export class TileGame {
     this.fx.push({ kind: 'plus', x: cx + this.colW * 0.28, y: cy - 6, text: '+' + gained, at: performance.now() });
     this.afterHit();
     if (target.hold) {
+      target.holdPts = gained;
+      target.held = 0;
       target.state = 'holding';
       this.holds.set(pointerId, target);
       return true;
@@ -230,11 +236,18 @@ export class TileGame {
     t.state = 'hit';
     t.fx = performance.now();
     t.fill = done ? 1 : Math.min(1, Math.max(0.05, (now - t.t) / t.dur));
+    const cx = (t.col + 0.5) * this.colW;
     if (done) {
-      this.stats.score += Math.round(60 * this.multiplier());
-      this.floatText((t.col + 0.5) * this.colW, this.hitY - 40, '長按成功', C.keyEdge, 1.1);
+      const bonus = Math.round(60 * this.multiplier());
+      this.stats.score += bonus;
+      t.holdPts = (t.holdPts || 0) + bonus;
+      this.floatText(cx, this.hitY - 70, `長按 +${t.holdPts}`, C.keyEdge, 1.15);
+      this.burst(cx, this.hitY - 20, JUDGE[0]);
       buzz(20);
+    } else if (t.holdPts) {
+      this.floatText(cx, this.hitY - 60, `+${t.holdPts}`, C.keyEdge);
     }
+    this.pushStats();
   }
 
   wrongTap(col, y) {
@@ -249,17 +262,15 @@ export class TileGame {
     this.stats.judged++;
     if (this.stats.combo >= 10) this.onCombo?.(-1);
     this.stats.combo = 0;
-    if (this.fever) { this.fever = false; this.onFever?.(false); }
     this.vignette = 1;
     if (!this.rm) this.shake = 1;
     sfx.miss();
     this.pushStats(true);
   }
 
-  afterHit() {
+  afterHit(countCombo = true) {
     const c = this.stats.combo;
-    if (c > 0 && c % 25 === 0) { this.onCombo?.(c); sfx.milestone(); }
-    if (!this.fever && c >= 30) { this.fever = true; this.onFever?.(true); }
+    if (countCombo && c > 0 && c % 25 === 0) { this.onCombo?.(c); sfx.milestone(); }
     while (this.stars < 3 && this.stats.score >= this.starAt[this.stars]) this.onStar?.(++this.stars);
     this.checkSpeed();
     this.pushStats();
@@ -280,11 +291,11 @@ export class TileGame {
     this.fx.push({ kind: 'ring', x, y, at: now, color: j.color, size: j === JUDGE[0] ? 1.4 : 1 });
     this.floatText(x, y - 30, j.name, j.color);
     if (this.rm) return;
-    const n = (j === JUDGE[0] ? 14 : 8) * (this.fever ? 2 : 1);
+    const n = j === JUDGE[0] ? 14 : 8;
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const v = 0.25 + Math.random() * 0.45;
-      this.fx.push({ kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.35, at: now, life: 500 + Math.random() * 300, color: this.fever && Math.random() < 0.35 ? C.miss : Math.random() < 0.5 ? C.keyEdge : C.hit, s: 3 + Math.random() * 4, rot: Math.random() * 6 });
+      this.fx.push({ kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.35, at: now, life: 500 + Math.random() * 300, color: Math.random() < 0.5 ? C.keyEdge : C.hit, s: 3 + Math.random() * 4, rot: Math.random() * 6 });
     }
     if (Math.random() < 0.5) this.fx.push({ kind: 'note', x, y, vx: (Math.random() - 0.5) * 0.15, vy: -0.18, at: now, life: 900, glyph: Math.random() < 0.5 ? '♪' : '♫' });
   }
@@ -321,11 +332,19 @@ export class TileGame {
     // 長按進行中：加分與自動完成
     for (const [id, t] of this.holds) {
       if (now >= t.t + t.dur) { this.holds.delete(id); this.releaseHold(t, now); continue; }
-      const tick = Math.floor((now - t.t) / (this.chart.beatMs / 4));
-      if (tick > t.held) {
-        this.stats.score += 5 * (tick - t.held);
-        t.held = tick;
-        this.pushStats();
+      while (t.noteIdx < t.notes.length && now >= t.t + t.notes[t.noteIdx].off) {
+        const n = t.notes[t.noteIdx++];
+        playNote(n.midi, { sustain: Math.max(0.3, n.dur / this.rate / 1000), vel: 0.8 });
+      }
+      const beats = Math.floor((now - t.t) / this.chart.beatMs);
+      if (beats > t.held) {
+        const pts = Math.round(20 * (beats - t.held) * this.multiplier());
+        this.stats.score += pts;
+        t.holdPts = (t.holdPts || 0) + pts;
+        t.held = beats;
+        this.fx.push({ kind: 'ring', x: (t.col + 0.5) * this.colW, y: this.hitY, at: real, color: C.keyEdge, size: 0.6 });
+        buzz(6);
+        this.afterHit(false);
       }
     }
     // 節拍脈動
@@ -354,12 +373,6 @@ export class TileGame {
     for (let c = 0; c < COLS; c++) {
       g.fillStyle = c % 2 ? C.lane2 : C.lane;
       g.fillRect(c * colW, -20, colW, H + 40);
-    }
-    if (this.fever) {
-      g.fillStyle = C.hit;
-      g.globalAlpha = 0.14 + this.beatGlow * 0.18;
-      g.fillRect(0, -20, W, H + 40);
-      g.globalAlpha = 1;
     }
     g.fillStyle = C.divider;
     for (let c = 1; c < COLS; c++) g.fillRect(c * colW - 1, -20, 2, H + 40);
@@ -423,8 +436,10 @@ export class TileGame {
       if (top > H + 10) continue;
       const x = t.col * colW + pad;
       const w = colW - pad * 2;
-      const h = Math.max(8, bottom - top - pad * 2);
-      const y = top + pad;
+      // 點擊方塊最高一拍，只有長按方塊會畫得長（跟別踩白塊一樣：長的就是要按住）
+      const visTop = t.hold ? top : Math.max(top, bottom - this.chart.beatMs * this.speed);
+      const h = Math.max(8, bottom - visTop - pad * 2);
+      const y = visTop + pad;
       if (t.hold && t.state !== 'missed') {
         const p = t.state === 'live' ? 0 : t.state === 'holding' ? Math.min(1, Math.max(0, (now - t.t) / t.dur)) : t.fill ?? 1;
         this.drawHold(t, x, y, w, h, p, real);
@@ -570,48 +585,73 @@ TileGame.prototype.drawResume = function (n) {
 };
 
 // 長按：黑色長條、中間細線、底部圓圈；按住時亮色從底部往上長，頂端有發光圓點
+// 長按（仿別踩白塊）：黑色長條、中間細線、每拍一顆圓點、底部起點圓圈。
+// 按住時亮色從底部往上長到判定線，經過的圓點亮起，頂端顯示累積分數。
 TileGame.prototype.drawHold = function (t, x, y, w, h, p, real) {
   const g = this.g;
   const cx = x + w / 2;
   const holding = t.state === 'holding';
   const done = t.state === 'hit';
+  const beatPx = this.chart.beatMs * this.speed;
   g.fillStyle = done && p < 1 ? '#3a3a3a' : C.key;
   rr(g, x, y, w, h, 8);
   g.fill();
   // 中間細線
   g.fillStyle = '#ffffff40';
   g.fillRect(cx - 1, y + 14, 2, Math.max(0, h - 28));
+  // 亮色填滿
+  const fh = p > 0 ? Math.max(12, h * p) : 0;
+  const top = y + h - fh;
+  if (fh > 0) {
+    const grad = g.createLinearGradient(0, top, 0, y + h);
+    grad.addColorStop(0, C.hit);
+    grad.addColorStop(1, C.keyEdge);
+    g.fillStyle = grad;
+    g.globalAlpha = done && p >= 1 ? 0.75 + 0.25 * Math.sin(real / 90) : 1;
+    rr(g, x, top, w, fh, 8);
+    g.fill();
+    g.globalAlpha = 1;
+  }
+  // 每拍的圓點：被填到的亮起
+  for (let k = 1; k * beatPx < h - 10; k++) {
+    const dy = y + h - k * beatPx;
+    const lit = dy >= top - 1 && fh > 0;
+    g.beginPath();
+    g.arc(cx, dy, lit ? 6 : 5, 0, Math.PI * 2);
+    if (lit) { g.fillStyle = '#fff'; g.fill(); } else { g.strokeStyle = '#ffffff66'; g.lineWidth = 2; g.stroke(); }
+  }
   if (p <= 0) {
-    // 起點圓圈
-    const r = Math.min(w * 0.16, 16);
+    // 起點圓圈：提示從這裡按住
+    const r = Math.min(w * 0.18, 18);
+    const pulse = 1 + 0.08 * Math.sin(real / 140);
     g.strokeStyle = C.keyEdge;
     g.lineWidth = 3;
     g.beginPath();
-    g.arc(cx, y + h - r - 10, r, 0, Math.PI * 2);
+    g.arc(cx, y + h - r - 10, r * pulse, 0, Math.PI * 2);
     g.stroke();
+    g.fillStyle = C.keyEdge;
+    g.beginPath();
+    g.arc(cx, y + h - r - 10, r * 0.35, 0, Math.PI * 2);
+    g.fill();
     return;
   }
-  // 填滿的亮色
-  const fh = Math.max(12, h * p);
-  const top = y + h - fh;
-  const grad = g.createLinearGradient(0, top, 0, y + h);
-  grad.addColorStop(0, C.hit);
-  grad.addColorStop(1, C.keyEdge);
-  g.fillStyle = grad;
-  g.globalAlpha = done && p >= 1 ? 0.75 + 0.25 * Math.sin(real / 90) : 1;
-  rr(g, x, top, w, fh, 8);
-  g.fill();
-  g.globalAlpha = 1;
   if (holding) {
-    // 頂端發光圓點
+    // 頂端發光圓點與累積分數
     g.save();
     g.shadowColor = '#fff';
     g.shadowBlur = 18;
     g.fillStyle = '#fff';
     g.beginPath();
-    g.arc(cx, top + 2, 9 + Math.sin(real / 70) * 2, 0, Math.PI * 2);
+    g.arc(cx, top + 2, 10 + Math.sin(real / 70) * 2, 0, Math.PI * 2);
     g.fill();
     g.restore();
+    g.font = '700 20px Huninn, sans-serif';
+    g.textAlign = 'center';
+    g.lineWidth = 4;
+    g.strokeStyle = '#000';
+    g.strokeText(`+${t.holdPts || 0}`, cx, top - 16);
+    g.fillStyle = C.hit;
+    g.fillText(`+${t.holdPts || 0}`, cx, top - 16);
   }
 };
 

@@ -26,8 +26,6 @@ export function runGame(song, durationMs, startPerf, { onStats, onEnd, canPause 
   setupPause({ canPause, onQuit, onRestart });
   const speed = $('#hudSpeed');
   speed.hidden = true;
-  const stage = document.querySelector('.game-screen');
-  stage.classList.remove('fever');
   const starEls = [...$('#hudStars').children];
   starEls.forEach(el => el.classList.remove('on'));
   unlock();
@@ -55,10 +53,6 @@ export function runGame(song, durationMs, startPerf, { onStats, onEnd, canPause 
         combo.classList.toggle('on', s.combo >= 3);
         if (s.combo >= 3) { combo.querySelector('b').textContent = s.combo; pulse(combo, 'bump', 230); }
         onStats?.(s);
-      },
-      onFever(on) {
-        stage.classList.toggle('fever', on);
-        if (on) { banner('狂熱模式！'); sfx.fever(); buzz([15, 25, 15, 25, 15]); }
       },
       onStar(n) {
         const el = starEls[n - 1];

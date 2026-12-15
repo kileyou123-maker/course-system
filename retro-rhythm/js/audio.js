@@ -147,7 +147,6 @@ export const sfx = {
   milestone: () => [72, 76, 79, 84].forEach((m, i) => blip(hz(m), { type: 'triangle', len: 0.18, vol: 0.16, delay: i * 0.06 })),
   speed: () => { blip(300, { type: 'sawtooth', len: 0.35, vol: 0.08, slide: 600 }); blip(hz(84), { type: 'triangle', len: 0.2, vol: 0.15, delay: 0.25 }); },
   star: n => [84, 88, 91, 96].slice(0, n + 1).forEach((m, i) => blip(hz(m), { type: 'triangle', len: 0.25, vol: 0.14, delay: i * 0.07 })),
-  fever: () => [67, 72, 76, 79, 84].forEach((m, i) => blip(hz(m), { type: 'square', len: 0.12, vol: 0.06, delay: i * 0.045 })),
   click: () => blip(1200, { len: 0.04, vol: 0.06 }),
   join: () => { blip(hz(79), { type: 'triangle', len: 0.12, vol: 0.15 }); blip(hz(84), { type: 'triangle', len: 0.2, vol: 0.15, delay: 0.08 }); },
   fanfare: () => [60, 64, 67, 72, 67, 72, 76].forEach((m, i) => blip(hz(m), { type: 'triangle', len: i === 6 ? 0.8 : 0.16, vol: 0.2, delay: i * 0.13 })),

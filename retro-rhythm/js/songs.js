@@ -104,6 +104,7 @@ export function buildChart(song, durationMs) {
         group ??= { at, span: 0, hold: false, notes: [] };
         group.notes.push({ ...n, at });
         group.span += n.beats;
+        if (group.span >= holdFrom - 1e-6) group.hold = true;
         if (group.span >= minBeats - 1e-6) flush();
       }
       at += n.beats;

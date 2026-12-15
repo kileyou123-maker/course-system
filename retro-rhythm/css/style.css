@@ -374,10 +374,8 @@ input[aria-invalid=true] { border-color: var(--rouge) !important; background: #f
 .hud .pause-btn { border-radius: 999px; min-height: 40px; padding: 6px 16px; font-size: 15px; }
 .res-stars i { width: 56px; height: 56px; }
 .res-stars { gap: 10px; min-height: 56px; }
-.record { margin: 0; font: 700 26px/1 var(--font-display); color: var(--rouge); }
-.record.pop, .rank.pop { animation: rankpop .7s cubic-bezier(.2,1.6,.4,1) both; }
-.game-screen.fever .hud-combo b { color: var(--brass); text-shadow: 0 0 18px #e2c46e, 0 2px 0 #fff; }
-.game-screen.fever .timebar i { background: linear-gradient(90deg, var(--rouge), var(--brass-lite), var(--rouge)); background-size: 200% 100%; animation: shimmer .8s linear infinite; }
+.new-best { margin: 0; font: 700 30px/1 var(--font-display); color: var(--rouge); text-align: center; }
+.new-best.pop, .rank.pop { animation: rankpop .7s cubic-bezier(.2,1.6,.4,1) both; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .btn:not(:disabled):active { filter: brightness(1.12); }
 
@@ -521,3 +519,10 @@ input[aria-invalid=true] { border-color: var(--rouge) !important; background: #f
 .hud .pause-btn.quit::after { content: "離開"; }
 .hud-speed { top: 72px; }
 .close-room { margin-top: 10px; justify-self: center; }
+
+/* 結算按鈕：主要按鈕一整排，其餘平分第二排 */
+.res-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; margin-top: 16px; }
+.res-actions .btn { width: 100%; }
+.res-actions .btn:first-child { grid-column: 1 / -1; }
+.res-actions .btn:only-child, .host-result .res-actions .btn { grid-column: 1 / -1; }
+.host-result .res-actions { width: min(100%, 360px); }
