@@ -1,68 +1,124 @@
-# 北護課程規劃
+# 北護智慧預選課與課程規劃系統 (NTUNHS Course Planner)
 
-使用 React 19 與 Material Design（MUI 9.6，Material Design 2）元件介面。桌面預設表格、窄版改用課程列表；以白灰與自然綠色統一主題。
+本專案針對國立臺北護理健康大學現行「課程查詢系統」之痛點進行前後端重構與優化，主要網站應用位於 本目錄，並已部署至正式環境：**[https://ntunhs-planner.onrender.com](https://ntunhs-planner.onrender.com)**。
 
-## 功能
+## 系統架構圖
 
-- 課程探索：課名、教師、代碼搜尋；學期、系所、課別、年級、分類、學程、星期、節次及衝堂篩選；300ms防抖與過期回應保護；伺服器分頁。
-- 課程與教師明細：課程摘要、限制、抵免說明、教師聯絡資訊。
-- 我的課表：規劃學期與查詢學期分開；整週／每日檢視，涵蓋星期一至日、第1至14節；空堂反向找課、加入／移除、學分摘要與去識別化分享。
-- 修課進度：清楚標示自行備註及預排估算，分類明細、兩個學程與額外學分調整。沿用原資管113學年門檻假設，不是官方畢業審查。
-- 帳號：登入、學生註冊、登入狀態及登出；訪客備註與登入帳號分開。
-- 管理：課程新增、編輯、永久刪除確認、JSON匯入檢查與確認；伺服器驗證管理權限。
-- 中文／英文、深淺模式、手機導覽抽屜、表單驗證、空結果重設及錯誤重試。
+```mermaid
+flowchart LR
+  User["使用者瀏覽器 / 手機 (RWD / Material UI)"] -->|"HTTPS / JSON"| Frontend["React 19 + MUI 前端"]
+  Frontend -->|"/api/* (AJAX + 300ms Debounce)"| Proxy["Render 同源代理 / 權限檢查"]
+  Proxy -->|"HTTPS"| Backend["原系統 Express API"]
+  Backend -->|"Helmet + RateLimit + JWT + scrypt"| Auth["身份驗證與資安中介層"]
+  Backend -->|"Parameterized SQL + 14-bit Bitmask"| DB[("SQLite 資料庫 (courses.db)")]
+```
 
-## 兩種執行模式
+## 資料庫關聯圖 (ERD)
 
-### 獨立伺服器
+```mermaid
+erDiagram
+  USERS ||--o{ USER_SCHEDULES : "plans"
+  COURSES ||--o{ USER_SCHEDULES : "scheduled_in"
+  COURSES ||--o{ COURSE_PROGRAMS : "belongs_to"
+  PROGRAMS ||--o{ COURSE_PROGRAMS : "contains"
+  USERS {
+    int id PK
+    string username UK
+    string password_hash
+    string role
+    string department
+    int grade
+    string completed_courses
+  }
+  COURSES {
+    int id PK
+    string code UK
+    string semester
+    string department
+    string name_zh
+    int credits
+    string category
+    int weekday
+    string periods
+    int period_mask
+  }
+  PROGRAMS {
+    int id PK
+    string code UK
+    string name
+    int required_credits
+  }
+```
 
-Node.js 22.5以上（建議24）。Express與SQLite提供同源API及建置後的前端。
+## 核心功能與 Use Case
 
+1. **輕量化多條件檢索**：支援關鍵字、學期、系所、課別、年級、課程分類、學程與節次篩選（300ms 防抖 AJAX 局部更新與伺服器端分頁）。
+2. **14-bit 位元遮罩節次比對**：支援嚴格／彈性節次篩選，並於預選時即時檢查衝堂與學分上限（25 學分）。
+3. **預排週課表與空堂找課**：點擊課表空堂格位（`+ 找課`）自動帶入時段篩選，支援無個資課表分享連結。
+4. **畢業門檻進度與學程追蹤**：依據 113 資管系四技畢業門檻（總學分 128、通識必修 28、專業必修 62、專業選修 19、一般選修 19、跨系/跨域 4、雙學程擇一 20）即時計算已修及格與模擬進度。
+5. **中／英雙語與深色模式**：支援雙語切換、深色／淺色主題、手機版 RWD 卡片與 Material Design 工作區。
+
+## API 規格摘要
+
+| 方法 | 路徑 | 說明 | 權限 |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | 服務健康檢查 | Public |
+| `GET` | `/api/courses/meta` | 取得學期、系所、課別與學程清單 | Public |
+| `GET` | `/api/courses` | 多條件分頁查詢課程（進階條件須登入） | Basic: Public / Advanced: Auth |
+| `POST` | `/api/courses` | 新增課程 | Admin |
+| `PUT` | `/api/courses/:id` | 修改課程 | Admin |
+| `DELETE` | `/api/courses/:id` | 刪除課程 | Admin |
+| `POST` | `/api/auth/login` | 使用者登入（回傳 JWT） | Public |
+| `POST` | `/api/auth/register` | 註冊學生帳號 | Public |
+| `GET` | `/api/auth/me` | 取得目前登入使用者資料 | Auth |
+| `POST` | `/api/auth/completed-courses/toggle` | 標記／取消已修過課程 | Auth |
+| `GET` | `/api/schedule` | 取得個人預排課表 | Auth |
+| `POST` | `/api/schedule` | 加入課程至預排課表（含衝堂與年級檢查） | Auth |
+| `DELETE` | `/api/schedule/:courseId` | 自預排課表移除課程 | Auth |
+| `POST` | `/api/schedule/share` | 產生去識別化課表分享連結 | Auth |
+
+## 本地部署與啟動說明
+
+### 1. 環境需求
+- Node.js 22.5+（建議 v24，內建 `node:sqlite`）
+
+### 2. 安裝與建置
 ```bash
 npm ci
 npm --prefix client ci
 cp .env.example .env
 npm run build
-npm start
 ```
 
-從專案根目錄啟動，預設 http://localhost:3001。支援`--host`、`--port`或`HOST`、`PORT`；開發前端使用`npm run dev:client`。
+### 3. 環境變數設定（`.env`）
+請於 `ntunhs-planner/.env` 設定以下變數（切勿將 `.env` 提交至 GitHub）：
+- `PORT=3001`
+- `JWT_SECRET=<請填入隨機長字串>`
+- `DEMO_STUDENT_PASSWORD=<選填，測試學生帳號密碼>`
+- `DEMO_ADMIN_PASSWORD=<選填，測試管理者帳號密碼>`
 
-請在正式環境設定`JWT_SECRET`、`DEMO_STUDENT_PASSWORD`及`DEMO_ADMIN_PASSWORD`（以`.env.example`的實際變數名稱為準）。不要提交`.env`。原始碼保留示範帳號fallback，僅供本機示範；JWT未設定時程序重啟將使舊token失效。
-
-`DB_PATH`可指定SQLite檔案或`:memory:`；也可用`DATA_DIR`指定資料目錄。預設`server/data/courses.db`，雲端部署必須使用持久磁碟。新初始化只建立通用示範帳號及課程，不含原始的個人學生種子。
-
-本版獨立後端已將衝堂與25學分上限限定為相同學期，POST新增課表檢查先修條件，並保留0學分課程。名額及額外系所規則未另行新增。
-
-### 已代管的新版介面
-
-`npm run build:hosted`將前端與固定來源API代理打包為Worker ESM。這個模式沿用 https://ntunhs-course-system-web.onrender.com 的帳號、課程及資料：登入後的預排與自行備註會回寫原系統。新介面會在登入頁提示這項行為。
-
-代理只接受已列出的`/api`路由，不轉送Cookie、不快取私人API回應，並阻擋跨來源寫入。原站若休眠或故障，新版介面也會受影響。**獨立後端的修正不會自動套用到原站API**；如要全面使用本版後端，請部署上述獨立伺服器。
-
-```bash
-npm run build:hosted
-```
-
-產物：`dist/server/index.js`及`dist/.openai/hosting.json`。生成檔不提交Git；部署須依相同來源重新建置。
-
-## 驗證
-
+### 4. 啟動伺服器與執行測試
 ```bash
 npm test
-npm run build
+npm start
 ```
+啟動後可於瀏覽器開啟 `http://localhost:3001`。
 
-API整合測試使用獨立暫存SQLite及隨機帳密，不接觸線上資料。涵蓋權限、跨學期衝堂、先修、學分上限、0學分、帳號隔離及分享。Worker測試驗證資源、路由限制、同源寫入與錯誤回應。
+## 雲端部署（Render）
+正式服務使用 GitHub 原倉庫 main 分支與 Render 新加坡免費 Web Service，保留原系統帳號及資料。
+- **Root Directory**：倉庫根目錄
+- **Build Command**：`cd ntunhs-planner && npm ci && npm --prefix client ci && VITE_BACKEND_MODE=upstream npm run build`
+- **Start Command**：`node ntunhs-planner/server/hosted-render.mjs`
+- **Environment Variables**：`NODE_VERSION=24`
+- **資料來源**：原系統 `https://ntunhs-course-system-web.onrender.com`。代理模式的登入、課程與個人課表資料仍在原系統；本倉庫獨立 SQLite 後端的修正不會直接更新原系統。上述 ERD 描述獨立後端模型。
+- 如需獨立部署後端，使用 `ntunhs-planner` 為根目錄、`npm start`，設定 JWT 與示範帳號密碼，並配置持久磁碟保存 SQLite。
 
-## 來源
+### 權限與匯入
+訪客可基本查詢；登入後解鎖進階篩選、預排及進度；管理員才能維護課程。公開分享連結維持去識別化存取。移除有漏洞的 xlsx 依賴後，CLI 支援 CSV 與 HTML 表格格式的學校匯出檔；真正的二進位 Excel 檔須先轉存 CSV。管理員 JSON 匯入不受影響。
 
-功能及課程資料基礎：[mochi0821/ntunhs-course-system-web](https://github.com/mochi0821/ntunhs-course-system-web)。此版重寫使用介面及互動框架，並修正上述獨立後端行為。校方正式選課及畢業認定仍以官方規定為準。
-
-## GitHub 與 Vercel 部署
-
-此專案位於 `kileyou123-maker/course-system/ntunhs-planner`，以獨立 Vercel 專案部署。Root Directory 設為 `ntunhs-planner`，設定檔會安裝根目錄與 client 相依套件，建置 React 前端並發布 `client/dist`。
-
-`/api/*` 透過 Vercel 同源代理連到原 Render 系統，因此可沿用原帳號、課程、預排與自行備註。登入後的資料變更會寫回原系統。此部署使用原後端行為，獨立 Express/SQLite 伺服器的修正需另外部署後端才會生效。
-
-首頁使用 Material Design 介面，保留搜尋、規劃學期及登入狀態。
+## 資安合規與弱點掃描
+- 無任何硬編碼金鑰、密碼或資料庫連線字串（全面改用 `process.env` 注入，預設測試帳號若未設定環境變數則於執行期以 `crypto.randomBytes` 隨機產生）。
+- SQLite 查詢全面使用參數化查詢（Prepared Statements）防止 SQL Injection。
+- 使用 `helmet` 設定 CSP 與安全標頭，並以 `express-rate-limit` 防護暴力破解。
+- 密碼採 `crypto.scryptSync` 加鹽雜湊與 `crypto.timingSafeEqual` 比對。
+- 組員倉庫 2026-12-14 的掃描已通過；合併後必須以本倉庫 Actions 最新結果及 Security 告警清單驗收，不將舊報告視為本次掃描證明。

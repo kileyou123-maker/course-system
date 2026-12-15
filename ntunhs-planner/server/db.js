@@ -185,8 +185,8 @@ function seedCourseHistory() {
 function seedInitialData() {
   const userCount = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
   if (userCount === 0) {
-    const studentPwd = process.env.DEMO_STUDENT_PASSWORD || 'StudentDemo@2026';
-    const adminPwd = process.env.DEMO_ADMIN_PASSWORD || 'AdminDemo@2026';
+    const studentPwd = process.env.DEMO_STUDENT_PASSWORD || crypto.randomBytes(16).toString('hex');
+    const adminPwd = process.env.DEMO_ADMIN_PASSWORD || crypto.randomBytes(16).toString('hex');
 
     const insertUser = db.prepare(`
       INSERT INTO users (username, password_hash, role, name, department, grade, completed_courses)

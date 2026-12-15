@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import XLSX from 'xlsx';
+import { parseCsvRows } from './csv.js';
 import { db, initDatabase, computePeriodMask } from './db.js';
 
 const DEFAULT_DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -46,16 +46,22 @@ const WEEKDAY_MAP = {
   '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7
 };
 
+const HTML_ENTITY_MAP = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  '#39': "'"
+};
+
 function decodeHtmlEntities(str) {
   return String(str || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number.parseInt(dec, 10)))
     .replace(/<[^>]+>/g, ' ')
+    .replace(/&(nbsp|amp|lt|gt|quot|#39|#(\d+));/gi, (_m, key, dec) => {
+      if (dec) return String.fromCharCode(Number.parseInt(dec, 10));
+      return HTML_ENTITY_MAP[key.toLowerCase()] || ' ';
+    })
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -106,13 +112,8 @@ function readSpreadsheetRows(filePath) {
     return parseHtmlTableRows(html);
   }
 
-  const workbook = XLSX.read(buf, { type: 'buffer', codepage: 950 });
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) return [];
-  const sheet = workbook.Sheets[firstSheetName];
-  return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }).map((row) =>
-    row.map((cell) => String(cell ?? '').trim())
-  );
+  if (path.extname(filePath).toLowerCase() === '.csv') return parseCsvRows(decodeTextBuffer(buf));
+  throw new Error(`不支援二進位 Excel 檔：${path.basename(filePath)}。請先另存為 CSV 或 HTML 表格格式再匯入。`);
 }
 
 export function normalizeSemester(raw, fallback = '1151') {
@@ -264,7 +265,7 @@ export function importXlsDirectory(targetPath = DEFAULT_DATA_DIR) {
   if (!fs.existsSync(targetPath)) {
     fs.mkdirSync(targetPath, { recursive: true });
     console.log(`已建立資料夾：${targetPath}`);
-    console.log('請將歷年課程查詢 .xls / .xlsx / .csv 檔案放入此資料夾後再執行一次。');
+    console.log('請將歷年課程查詢 HTML 格式 .xls 或 .csv 檔案放入此資料夾後再執行一次。');
     return { filesProcessed: 0, inserted: 0, skippedDuplicates: 0, skippedInvalid: 0 };
   }
 
@@ -278,7 +279,7 @@ export function importXlsDirectory(targetPath = DEFAULT_DATA_DIR) {
     : [targetPath];
 
   if (files.length === 0) {
-    console.log(`在 ${targetPath} 中找不到任何 .xls / .xlsx / .csv 檔案。`);
+    console.log(`在 ${targetPath} 中找不到任何候選 Excel / CSV 檔案。`);
     return { filesProcessed: 0, inserted: 0, skippedDuplicates: 0, skippedInvalid: 0 };
   }
 
