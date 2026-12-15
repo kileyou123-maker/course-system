@@ -42,6 +42,8 @@ export function tweenNumber(el, to, ms = 500) {
 
 // 重新排序後讓元素從舊位置滑到新位置
 export function flip(container, reorder) {
+  // 先停掉上一輪還沒跑完的動畫，否則量到的是半路的位置，卡片會疊在一起
+  for (const el of container.children) el.getAnimations().forEach(a => a.cancel());
   const before = new Map([...container.children].map(el => [el, el.getBoundingClientRect()]));
   reorder();
   if (reducedMotion) return;

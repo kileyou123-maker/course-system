@@ -152,6 +152,36 @@ export const sfx = {
   fanfare: () => [60, 64, 67, 72, 67, 72, 76].forEach((m, i) => blip(hz(m), { type: 'triangle', len: i === 6 ? 0.8 : 0.16, vol: 0.2, delay: i * 0.13 })),
 };
 
+// 拍手：一群人隨機拍手，先變大再淡出（用雜訊合成，不用錄音）
+let noise = null;
+sfx.applause = (sec = 4) => {
+  if (!ready()) return;
+  if (!noise) {
+    noise = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const t0 = ctx.currentTime + 0.05;
+  const claps = Math.round(sec * 55);
+  for (let i = 0; i < claps; i++) {
+    const at = Math.random() * sec;
+    const swell = Math.min(1, at / 0.5) * Math.min(1, (sec - at) / (sec * 0.45));
+    const t = t0 + at;
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 900 + Math.random() * 1600;
+    bp.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.05 + 0.5 * swell * Math.random(), t + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05 + Math.random() * 0.05);
+    src.connect(bp).connect(g).connect(out);
+    src.start(t, Math.random() * 0.4, 0.12);
+  }
+};
+
 export function buzz(pattern) {
   try { navigator.vibrate?.(pattern); } catch { /* 部分瀏覽器不支援 */ }
 }

@@ -197,10 +197,11 @@ export function showRank(rank, total, board = []) {
   const rows = board.slice(0, 10).map((p, i) => ({ ...p, pos: i + 1 }));
   if (rank > rows.length && board[rank - 1]) rows.push({ gap: true }, { ...board[rank - 1], pos: rank });
   $('#resBoard').innerHTML = rows.map((p, i) => p.gap ? '<li class="gap">⋯</li>' :
-    `<li class="${p.pos === rank ? 'me' : ''}" style="--i:${i}"><span>${p.pos}</span><b>${esc(p.a || '')} ${esc(p.n || '')}</b><em>${(+p.s || 0).toLocaleString('zh-TW')}</em></li>`).join('');
+    `<li class="${p.pos === rank ? 'me' : ''}" style="--i:${i}"><span>${p.pos}</span><b>${esc(p.a || '')} ${esc(p.n || '')}</b><em>+${(+p.s || 0).toLocaleString('zh-TW')}</em></li>`).join('');
   const r = $('#resRank');
   r.textContent = `第 ${rank} 名`;
   pulse(r, 'pop', 800);
   $('#resNote').textContent = `共 ${total} 位玩家`;
+  sfx.applause(rank <= 3 ? 3.5 : 2.2);
   if (rank === 1) sfx.fanfare();
 }

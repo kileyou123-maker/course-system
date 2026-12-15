@@ -1,8 +1,9 @@
-// 主辦人：開房、選歌、即時看板、頒獎
+// 主持人：開房、選歌、即時看板、頒獎
 import { songById } from './songs.js';
 import { hostRoom } from './net.js';
 import { sfx, unlock } from './audio.js';
-import { $, show, tweenNumber, flip, pulse, confetti, esc } from './ui.js';
+import { $, show, tweenNumber, flip, pulse, esc } from './ui.js';
+import { renderRound, renderFinal } from './final.js';
 import { renderShelf } from './shelf.js';
 
 const players = new Map(); // id -> { id, name, avatar, online, playing, s, done, el }
@@ -14,11 +15,13 @@ let round = null; // { song, startAt, dur, timer }
 export function openHost() {
   unlock();
   show('hostLobby');
+  // 電腦上邀請區直接展開；手機收起來，讓選歌在第一屏
+  $('#roomMore').open = matchMedia('(min-width: 761px)').matches;
   $('#roomCode').textContent = '·····';
   $('#hostStatus').textContent = '正在建立房間…';
   $('#qr').innerHTML = '<div class="loading"></div>';
   try {
-    room = hostRoom({ onOpen, onJoin, onLeave, onMessage, onError: e => { $('#hostStatus').textContent = '連線出了問題：' + (e.type || e.message) + '，請重新整理'; } });
+    room = hostRoom({ onOpen, onJoin, onLeave, onMessage, timeoutMs: () => (round ? 15000 : 60000), onError: e => { $('#hostStatus').textContent = '連線出了問題：' + (e.type || e.message) + '，請重新整理'; } });
   } catch (e) {
     $('#hostStatus').textContent = e.message;
   }
@@ -30,6 +33,7 @@ export function openHost() {
   $('#hostStart').onclick = start;
   $('#hostStop').onclick = () => finish(true);
   $('#hostAgain').onclick = backToLobby;
+  $('#hostFinal').onclick = finale;
   refreshLobby();
 }
 
@@ -120,7 +124,7 @@ function sanitize(s = {}) {
   return o;
 }
 
-const lobbyMsg = () => ({ t: 'lobby', song: songId, dur: duration });
+const lobbyMsg = () => ({ t: 'lobby', song: songId, dur: duration, live: !!round });
 function lobbyChanged() {
   room?.broadcast(lobbyMsg());
   refreshLobby();
@@ -131,7 +135,7 @@ function refreshLobby(newId) {
   const all = [...players.values()];
   list.innerHTML = all.map(p => `<li data-id="${esc(p.id)}" class="${p.online ? '' : 'gone'}" style="${p.id === newId ? '' : 'animation:none'}">${esc(p.avatar)} ${esc(p.name)}</li>`).join('');
   const count = $('#playerCount');
-  if (+count.textContent !== all.length) { count.textContent = all.length; pulse(count.parentElement, 'bump', 300); }
+  if (+count.textContent !== all.length) { count.textContent = all.length; pulse(count.parentElement, 'bump', 400); }
   const ready = all.some(p => p.online) && songId;
   const btn = $('#hostStart');
   btn.disabled = !ready;
@@ -224,7 +228,7 @@ let reorderPending = false;
 function scheduleReorder() {
   if (reorderPending) return;
   reorderPending = true;
-  setTimeout(() => { reorderPending = false; reorder(); }, 700);
+  setTimeout(() => { reorderPending = false; reorder(); }, 1200);
 }
 
 function reorder() {
@@ -244,25 +248,31 @@ function finish(early = false) {
   setTimeout(awards, early ? 1200 : 0);
 }
 
+// 每首結束：這首的得分加進總分，像你畫我猜那樣列出「+分數」
 function awards() {
   const list = ranked();
-  const board = list.map(p => ({ n: p.name, a: p.avatar, s: p.s?.score || 0 }));
+  for (const p of list) { p.gain = p.s?.score || 0; p.total = (p.total || 0) + p.gain; }
+  const board = list.map(p => ({ n: p.name, a: p.avatar, s: p.gain, T: p.total }));
   list.forEach((p, i) => room.send(p.id, { t: 'result', rank: i + 1, total: list.length, board }));
   show('hostResult');
-  $('#podiumSong').textContent = round.song.title + ' 排行榜';
-  const steps = [[1, '150px', 'second', 1.4], [0, '200px', 'first', 1.9], [2, '110px', 'third', 1.0]];
-  $('#podium').innerHTML = steps.map(([i, h, cls, d]) => {
-    const p = list[i];
-    if (!p) return '<div class="step"></div>';
-    return `<div class="step ${cls}" style="--h:${h};--d:${d}s">
-      <div class="who"><span>${esc(p.avatar)}</span>${esc(p.name)}</div>
-      <div class="pts">${(p.s?.score || 0).toLocaleString('zh-TW')} 分</div>
-      <div class="block">${i + 1}</div></div>`;
-  }).join('');
-  $('#rankList').innerHTML = list.slice(3).map((p, i) => `<li><span>${i + 4}. ${esc(p.avatar)} ${esc(p.name)}</span><b>${(p.s?.score || 0).toLocaleString('zh-TW')}</b></li>`).join('');
-  setTimeout(() => { confetti($('#confetti')); sfx.fanfare(); }, 1500);
+  $('#podiumSong').textContent = round.song.title + ' 結果';
+  renderRound($('#roundList'), list.map(p => ({ name: p.name, avatar: p.avatar, gain: p.gain, total: p.total, gone: !p.online })));
   round = null;
   for (const [id, p] of players) if (!p.online) players.delete(id);
+}
+
+// 總結算：依累積總分頒獎，所有玩家同步看到
+function finale() {
+  const list = [...players.values()].filter(p => p.total != null).sort((a, b) => b.total - a.total);
+  const board = list.map(p => ({ n: p.name, a: p.avatar, T: p.total }));
+  list.forEach((p, i) => room.send(p.id, { t: 'final', rank: i + 1, count: list.length, board }));
+  show('final');
+  renderFinal(list.map(p => ({ name: p.name, avatar: p.avatar, total: p.total, gone: !p.online })), {
+    actions: [
+      ['再玩一輪', () => { for (const p of players.values()) p.total = null; backToLobby(); }, true],
+      ['關閉房間', () => document.querySelector('[data-back]').click()],
+    ],
+  });
 }
 
 function backToLobby() {

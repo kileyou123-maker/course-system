@@ -106,7 +106,7 @@ export class TileGame {
   get paused() { return this.pausedSince != null; }
 
   advance(real) {
-    const dt = real - this.lastReal; // 照真實時間走，多人時才不會和主辦人不同步
+    const dt = real - this.lastReal; // 照真實時間走，多人時才不會和主持人不同步
     this.lastReal = real;
     if (this.paused || this.ended) return;
     const before = this.songT;

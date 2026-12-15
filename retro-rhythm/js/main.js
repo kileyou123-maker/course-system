@@ -2,10 +2,11 @@
 import { songById } from './songs.js';
 import { joinRoom, normalizeCode } from './net.js';
 import { unlock, sfx } from './audio.js';
-import { $, show, screen, shake, spinnable } from './ui.js';
-import { renderShelf } from './shelf.js';
+import { $, show, screen, shake, spinnable, esc } from './ui.js';
+import { renderShelf, endPreview } from './shelf.js';
 import { runGame, stopGame, showResult, showRank } from './play.js';
 import { openHost, closeHost } from './host.js';
+import { renderFinal } from './final.js';
 import './home.js';
 
 const AVATARS = ['👵', '👴', '👧', '👦', '🧑', '🐱', '🐶', '🌸'];
@@ -61,6 +62,31 @@ function home() {
   show('home');
 }
 
+// 回到首頁的三個按鈕，清掉舊房間代碼
+function resetHome() {
+  history.replaceState(null, '', location.pathname);
+  $('#joinCode').value = '';
+  $('#codeField').hidden = false;
+  $('#invited').hidden = true;
+  $('#joinBack').hidden = false;
+  $('#joinForm').hidden = true;
+  $('#choices').hidden = false;
+  $('#homeStatus').textContent = '';
+  const btn = $('#joinForm button[type=submit]');
+  btn.disabled = false;
+  btn.classList.remove('busy');
+  btn.textContent = '加入房間';
+}
+
+// 首頁上方的提示卡片（主持人離開等）
+function notice(title, body) {
+  $('#noticeTitle').textContent = title;
+  $('#noticeBody').textContent = body;
+  $('#homeNotice').hidden = false;
+  $('#noticeOk').focus({ preventScroll: true });
+}
+$('#noticeOk').onclick = () => { $('#homeNotice').hidden = true; };
+
 function fail(input, msg) {
   const card = $('#joinForm');
   input.setAttribute('aria-invalid', 'true');
@@ -76,8 +102,8 @@ $('#joinForm').onsubmit = e => {
   unlock();
   const code = normalizeCode($('#joinCode').value);
   const name = $('#joinName').value.trim();
-  if (code.length !== 5) { $('#codeField').hidden = false; return fail($('#joinCode'), '房間代碼是 5 個字，看一下主辦人的螢幕'); }
-  if (!name) return fail($('#joinName'), '寫個名字，主辦人才認得你');
+  if (code.length !== 5) { $('#codeField').hidden = false; return fail($('#joinCode'), '房間代碼是 5 個字，看一下主持人的螢幕'); }
+  if (!name) return fail($('#joinName'), '寫個名字，主持人才認得你');
   try { localStorage.setItem('rr-name', name); } catch { /* 無痕模式 */ }
   const btn = $('#joinForm button[type=submit]');
   btn.disabled = true;
@@ -89,15 +115,23 @@ $('#joinForm').onsubmit = e => {
     link = joinRoom(code, { t: 'hello', name, avatar }, {
       onOpen() {
         reset();
-        $('#waitMe').innerHTML = `<span class="check" aria-hidden="true"></span>${avatar} ${name}`;
-        $('#waitSong').textContent = '等主辦人選歌';
-        $('#waitInfo').textContent = '主辦人按下開始後，畫面會自動倒數。';
+        $('#waitMe').innerHTML = `<span class="check" aria-hidden="true"></span>${esc(avatar)} ${esc(name)}`;
+        $('#waitSong').textContent = '等主持人選歌';
+        $('#waitInfo').textContent = '主持人按下開始後，畫面會自動倒數。';
         show('wait');
       },
       onMessage,
-      onClose() {
+      // 等待時長輩常把螢幕關掉，所以放寬；遊戲中要快一點發現
+      graceMs: () => (screen() === 'game' ? 12000 : 45000),
+      onClose(reason) {
+        link = null;
         stopGame();
-        if (screen() !== 'home') { show('home'); $('#homeStatus').textContent = '主辦人關閉了房間'; }
+        endPreview();
+        $('#pauseMenu').hidden = true;
+        resetHome();
+        show('home');
+        if (reason === 'kick') notice('你斷線太久了', '手機螢幕關掉或切到別的 App 太久，就會離開房間。請再加入一次。');
+        else notice('主持人已離開', '房間已關閉。可以請主持人重新開房間，再用新的代碼加入。');
       },
       onError(err) {
         reset();
@@ -119,9 +153,15 @@ function onMessage(m) {
   if (m.t === 'lobby') {
     if (screen() === 'game') return;
     const s = songById(m.song);
-    $('#waitSong').textContent = s ? `下一首：${s.title}` : '等主辦人選歌';
-    $('#waitInfo').textContent = s ? `${s.composer}・難度 ${s.level}・${m.dur} 秒` : '主辦人按下開始後，畫面會自動倒數。';
+    if (m.live) {
+      $('#waitSong').textContent = '這一首正在進行中';
+      $('#waitInfo').textContent = '下一首開始時，你會自動加入。';
+    } else {
+      $('#waitSong').textContent = s ? `下一首：${s.title}` : '等主持人選歌';
+      $('#waitInfo').textContent = s ? `${s.composer}・難度 ${s.level}・${m.dur} 秒` : '主持人按下開始後，畫面會自動倒數。';
+    }
     $('#waitLabel').innerHTML = s ? `<span>${s.title.slice(0, 2)}</span><span>${s.title.slice(2) || '♪'}</span>` : '<span>等待</span><span>開始</span>';
+    if (screen() === 'final') return;
     if (screen() !== 'wait' && screen() !== 'result') show('wait');
     if (screen() === 'result' && !$('#resRank').textContent) show('wait');
   } else if (m.t === 'start') {
@@ -155,6 +195,14 @@ function onMessage(m) {
     const st = lastStats || { score: 0, combo: 0, maxCombo: 0, perfect: 0, great: 0, good: 0, miss: 0, judged: 0 };
     link?.send({ t: 'done', s: st });
     showResult(current, st, { waitingRank: true, actions: [['回到等待', () => show('wait')]] });
+  } else if (m.t === 'final') {
+    if (screen() === 'game') return;
+    const board = Array.isArray(m.board) ? m.board : [];
+    show('final');
+    renderFinal(board.map((p, i) => ({ name: String(p.n || ''), avatar: String(p.a || ''), total: +p.T || 0, me: i + 1 === m.rank })), {
+      mine: m.rank,
+      actions: [['回到等待', () => show('wait'), true]],
+    });
   } else if (m.t === 'result') {
     if (screen() !== 'result') return;
     showRank(m.rank, m.total, Array.isArray(m.board) ? m.board : []);

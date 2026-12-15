@@ -33,7 +33,7 @@
     <div class="home-actions">
       <div class="choices" id="choices">
         <button class="btn btn-primary big" id="goJoin">加入房間</button>
-        <button class="btn btn-ghost" id="goHost">開房間（主辦人）</button>
+        <button class="btn btn-ghost" id="goHost">開房間（主持人）</button>
         <button class="btn btn-ghost" id="goSolo">自己練習</button>
       </div>
       <form id="joinForm" class="card join-card" autocomplete="off" hidden>
@@ -46,6 +46,13 @@
       </form>
     </div>
     <p class="status" id="homeStatus" role="status"></p>
+    <div class="notice" id="homeNotice" hidden>
+      <div class="notice-card" role="alertdialog" aria-labelledby="noticeTitle" aria-describedby="noticeBody">
+        <h2 id="noticeTitle"></h2>
+        <p class="muted" id="noticeBody"></p>
+        <button class="btn btn-primary" id="noticeOk">知道了</button>
+      </div>
+    </div>
   </section>
 
   <!-- 玩家：等待 -->
@@ -53,8 +60,8 @@
     <div class="wait">
       <div class="record spinning" aria-hidden="true"><div class="record-label" id="waitLabel"><span>等待</span><span>開始</span></div></div>
       <p class="me" id="waitMe"></p>
-      <h2 id="waitSong">等主辦人選歌</h2>
-      <p class="muted" id="waitInfo">主辦人按下開始後，畫面會自動倒數。</p>
+      <h2 id="waitSong">等主持人選歌</h2>
+      <p class="muted" id="waitInfo">主持人按下開始後，畫面會自動倒數。</p>
     </div>
   </section>
 
@@ -112,20 +119,25 @@
     </div>
   </section>
 
-  <!-- 主辦人：大廳 -->
+  <!-- 主持人：大廳 -->
   <section class="screen host" data-screen="hostLobby">
     <aside class="room">
-      <p class="muted">掃描加入，或輸入代碼</p>
-      <div class="qr" id="qr"></div>
-      <div class="code" id="roomCode">-----</div>
-      <div class="invite-actions">
-        <button class="btn btn-primary small" id="copyInvite" disabled>複製邀請連結</button>
-        <button class="btn btn-ghost small" id="shareInvite" hidden>分享</button>
+      <div class="room-head">
+        <div><p class="muted">房間代碼</p><div class="code" id="roomCode">-----</div></div>
+        <p class="count-badge"><b id="playerCount">0</b> 位玩家</p>
       </div>
-      <a class="invite" id="inviteLink" target="_blank" rel="noopener"></a>
-      <h3><span id="playerCount">0</span> 位玩家</h3>
-      <ul class="chips" id="lobbyPlayers"></ul>
-      <button class="btn-text close-room" data-back>關閉房間</button>
+      <details class="room-more" id="roomMore">
+        <summary>邀請玩家與名單</summary>
+        <p class="muted">掃描加入，或輸入代碼</p>
+        <div class="qr" id="qr"></div>
+        <div class="invite-actions">
+          <button class="btn btn-primary small" id="copyInvite" disabled>複製邀請連結</button>
+          <button class="btn btn-ghost small" id="shareInvite" hidden>分享</button>
+        </div>
+        <a class="invite" id="inviteLink" target="_blank" rel="noopener"></a>
+        <ul class="chips" id="lobbyPlayers"></ul>
+        <button class="btn-text close-room" data-back>關閉房間</button>
+      </details>
     </aside>
     <div class="pick">
       <header class="bar"><h2>選歌</h2></header>
@@ -138,7 +150,7 @@
     <p class="status" id="hostStatus" role="status"></p>
   </section>
 
-  <!-- 主辦人：即時看板 -->
+  <!-- 主持人：即時看板 -->
   <section class="screen host-live" data-screen="hostLive">
     <header class="live-top">
       <div><h2 id="liveSong"></h2><p class="muted" id="liveMeta"></p></div>
@@ -149,16 +161,25 @@
     <ol class="board" id="board"></ol>
   </section>
 
-  <!-- 主辦人：頒獎 -->
+  <!-- 主持人：頒獎 -->
   <section class="screen host-result" data-screen="hostResult">
-    <canvas id="confetti"></canvas>
     <h2 id="podiumSong"></h2>
-    <div class="podium" id="podium"></div>
-    <ol class="ranklist" id="rankList"></ol>
-    <div class="res-actions"><button class="btn btn-primary" id="hostAgain">再來一首</button></div>
+    <p class="muted">這一首的得分，總分會累積到總結算</p>
+    <ol class="round-list" id="roundList"></ol>
+    <div class="res-actions"><button class="btn btn-primary" id="hostAgain">再來一首</button><button class="btn btn-ghost" id="hostFinal">總結算</button></div>
+  </section>
+
+  <!-- 總結算（主持人與玩家共用） -->
+  <section class="screen final-screen" data-screen="final">
+    <h2>總結算</h2>
+    <div class="podium" id="finalPodium"></div>
+    <p class="final-mine" id="finalMine"></p>
+    <ol class="ranklist" id="finalList"></ol>
+    <div class="res-actions" id="finalActions"></div>
   </section>
 
 </div>
+<canvas id="confetti"></canvas>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <script type="module" src="js/main.js"></script>
