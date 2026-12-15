@@ -1,5 +1,6 @@
 // 別踩白塊引擎：Canvas 繪製、多點觸控、判定、特效
-import { playNote, sfx, buzz } from './audio.js';
+import { playNote, audioTime, sfx, buzz } from './audio.js';
+import { Backing } from './arrange.js';
 
 const COLS = 4;
 const KEYS = { KeyD: 0, KeyF: 1, KeyJ: 2, KeyK: 3 };
@@ -33,6 +34,7 @@ export class TileGame {
     this.pausedSince = null;
     this.resumeAt = null;
     this.onSpeed = onSpeed;
+    this.backing = new Backing(chart.arr, { beatMs: chart.beatMs, lead: chart.lead });
     this.onFever = onFever;
     this.onStar = onStar;
     this.fever = false;
@@ -128,6 +130,15 @@ export class TileGame {
     this.resumeAt = performance.now() + countdownMs;
   }
 
+  // 照原曲節奏彈出這塊的音：第一個音馬上響，後面的音對齊伴奏的拍子
+  playTile(tile, now) {
+    const at = audioTime();
+    tile.notes.forEach((n, i) => {
+      const wait = i === 0 ? 0 : Math.max(0, tile.t + n.off - now) / this.rate / 1000;
+      playNote(n.midi, { when: at + wait, sustain: Math.max(0.3, n.dur / this.rate / 1000), vel: i === 0 ? 0.9 : 0.75 });
+    });
+  }
+
   checkSpeed() {
     let tier = 0;
     while (tier < SPEED_TIERS.length && this.stats.score >= SPEED_TIERS[tier]) tier++;
@@ -189,7 +200,7 @@ export class TileGame {
     this.stats.maxCombo = Math.max(this.stats.maxCombo, this.stats.combo);
     const gained = Math.round(j.pts * this.multiplier());
     this.stats.score += gained;
-    playNote(target.midi, { sustain: target.hold ? target.dur / 1000 : 0.8 });
+    this.playTile(target, now);
     buzz(j === JUDGE[0] ? 12 : 8);
     const cx = (col + 0.5) * this.colW;
     const [top, bottom] = this.span(target, now);
@@ -293,6 +304,7 @@ export class TileGame {
       return;
     }
     const now = this.now();
+    if (!this.ended) this.backing.update(now, this.rate);
     // 未點到的方塊越過判定線
     const late = this.lateWindow();
     while (this.cursor < this.tiles.length) {

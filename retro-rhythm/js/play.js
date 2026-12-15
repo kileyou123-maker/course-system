@@ -1,7 +1,8 @@
 // 玩家端：一局遊戲的畫面、HUD、倒數與結算
 import { TileGame } from './game.js';
 import { buildChart } from './songs.js';
-import { sfx, unlock, buzz } from './audio.js';
+import { endPreview } from './shelf.js';
+import { sfx, unlock, buzz, loadInstruments } from './audio.js';
 import { $, show, screen, tweenNumber, pulse, reducedMotion, esc } from './ui.js';
 
 let game = null;
@@ -20,6 +21,8 @@ export function stopGame() {
 // canPause：單人可暫停；多人大家共用時鐘，只能離開
 export function runGame(song, durationMs, startPerf, { onStats, onEnd, canPause = false, onQuit, onRestart } = {}) {
   stopGame();
+  endPreview();
+  loadInstruments();
   setupPause({ canPause, onQuit, onRestart });
   const speed = $('#hudSpeed');
   speed.hidden = true;
@@ -112,7 +115,8 @@ function autoPause() { if (document.hidden && pauseOpts.canPause && game && !gam
 function setupPause(opts) {
   pauseOpts = opts;
   const btn = $('#pauseBtn');
-  btn.textContent = opts.canPause ? '暫停' : '離開';
+  btn.classList.toggle('quit', !opts.canPause);
+  btn.setAttribute('aria-label', opts.canPause ? '暫停' : '離開這一局');
   btn.onclick = openPause;
   addEventListener('visibilitychange', autoPause);
 }

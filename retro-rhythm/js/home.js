@@ -1,11 +1,10 @@
 // 首頁互動：唱盤、會跳的標題字、按鈕水波
-import { songById, parseMelody } from './songs.js';
-import { playNote, unlock } from './audio.js';
+import { songById, songTiming } from './songs.js';
+import { playNote, unlock, loadInstruments } from './audio.js';
+import { startPreview } from './arrange.js';
 import { $, spinnable, reducedMotion } from './ui.js';
 
 const demoSong = songById('u-ia-hue');
-const demo = demoSong ? parseMelody(demoSong.melody, demoSong.key).filter(n => n.midi != null) : [];
-let step = 0;
 
 // 唱盤：點唱片或唱臂放下唱針，自動播放旋律；再點一次抬起
 const record = $('#homeRecord');
@@ -13,12 +12,14 @@ const deck = $('#deck');
 const waves = $('#waves');
 let playing = false;
 let timer = null;
+let stopSong = null;
 const spin = spinnable(record, { target: 0.25, onTap: toggle });
 $('#tonearm').onclick = toggle;
 record.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
 
 function toggle() {
   unlock();
+  loadInstruments();
   playing = !playing;
   deck.classList.toggle('playing', playing);
   $('#tonearm').setAttribute('aria-label', playing ? '抬起唱針' : '放下唱針');
@@ -26,21 +27,19 @@ function toggle() {
   $('#deckHint').textContent = playing ? `正在播放〈${demoSong?.title ?? ''}〉，再點一下停止` : '點唱片，放一首老歌';
   spin.setTarget(playing ? 3.3 : 0.25);
   clearTimeout(timer);
-  if (playing) timer = setTimeout(playStep, 650); // 等唱針落下
+  stopSong?.();
+  stopSong = null;
+  if (playing && demoSong) timer = setTimeout(() => {
+    stopSong = startPreview(songTiming(demoSong), { onNote: onDemoNote });
+  }, 650); // 等唱針落下
 }
 
-function playStep() {
-  if (!playing || !demo.length) return;
-  const n = demo[step % demo.length];
-  step++;
-  playNote(n.midi, { sustain: Math.min(1.2, n.beats * 0.6), vel: 0.7 });
+function onDemoNote() {
   wave();
   if (Math.random() < 0.45) {
     const r = record.getBoundingClientRect();
     floatNote(r.left + r.width * (0.2 + Math.random() * 0.6), r.top + r.height * 0.3);
   }
-  const beat = 60000 / (demoSong?.bpm || 88);
-  timer = setTimeout(playStep, Math.max(0.5, n.beats) * beat);
 }
 
 function wave() {
