@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'ntunhs-planner/client/**'
+      - 'retro-rhythm/**'
       - '.github/workflows/ntunhs-pages.yml'
 permissions:
   contents: read
@@ -29,6 +30,10 @@ jobs:
           VITE_BASE_PATH: /course-system/
           VITE_API_BASE_URL: https://ntunhs-course-system-web.onrender.com
           VITE_BACKEND_MODE: upstream
+      - name: Include retro rhythm game
+        run: |
+          mkdir -p ntunhs-planner/client/dist/retro-rhythm
+          cp -r retro-rhythm/. ntunhs-planner/client/dist/retro-rhythm/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ntunhs-planner/client/dist
