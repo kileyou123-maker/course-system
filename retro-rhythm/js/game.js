@@ -282,7 +282,7 @@ export class TileGame {
   // 畫面上看得到的上下緣（點擊方塊最高一拍）
   visSpan(t, now) {
     const [top, bottom] = this.span(t, now);
-    return [t.hold ? top : Math.max(top, bottom - this.chart.beatMs * this.speed), bottom];
+    return [t.hold ? top : bottom - this.chart.tapMs * this.speed, bottom];
   }
 
   pushStats(miss = false) {
@@ -438,7 +438,7 @@ export class TileGame {
       const x = t.col * colW + pad;
       const w = colW - pad * 2;
       // 點擊方塊最高一拍，只有長按方塊會畫得長（跟別踩白塊一樣：長的就是要按住）
-      const visTop = t.hold ? top : Math.max(top, bottom - this.chart.beatMs * this.speed);
+      const visTop = t.hold ? top : bottom - this.chart.tapMs * this.speed;
       const h = Math.max(8, bottom - visTop - pad * 2);
       const y = visTop + pad;
       if (t.hold && t.state !== 'missed') {

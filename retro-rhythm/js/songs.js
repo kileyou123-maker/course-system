@@ -116,7 +116,16 @@ export function buildChart(song, durationMs) {
     flush();
   }
   tiles.sort((a, b) => a.t - b.t || a.col - b.col);
-  return { tiles, beatMs, lead, meter, arr, visibleBeats: lv >= 7 ? 3.4 : 4 };
+  // 點擊方塊統一一個大小（最多一拍），只有長按方塊有長短；同一欄靠太近就縮小，避免疊在一起
+  let minGap = Infinity;
+  const lastInCol = [];
+  for (const t of tiles) {
+    const prev = lastInCol[t.col];
+    if (prev && !prev.hold) minGap = Math.min(minGap, t.t - prev.t);
+    lastInCol[t.col] = t;
+  }
+  const tapMs = Math.min(beatMs, minGap * 0.9);
+  return { tiles, beatMs, tapMs, lead, meter, arr, visibleBeats: lv >= 7 ? 3.4 : 4 };
 }
 
 export const songById = id => SONGS.find(s => s.id === id);
