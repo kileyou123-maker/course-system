@@ -6,6 +6,7 @@ on:
     paths:
       - 'ntunhs-planner/client/**'
       - 'ntunhs-planner/server/hosted-render.mjs'
+      - 'ntunhs-planner/server/seed_history.json'
       - 'retro-rhythm/**'
       - '.github/workflows/ntunhs-pages.yml'
 permissions:
@@ -51,3 +52,4 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+

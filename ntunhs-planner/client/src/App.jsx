@@ -3,6 +3,29 @@ import { apiRequest, getStoredToken, setStoredToken } from "./api.js";
 const MaterialWorkspace = lazy(() => import("./MaterialWorkspace.jsx"));
 import { MESSAGES } from "./i18n.js";
 import { courseName } from "./localization.js";
+import { buildCourseQuery, queryPublicCatalog, isPublicCatalog, validateCoursePage, validateMeta, visibleCoursePage, createPublicCache } from "./catalog.js";
+import catalogUrl from "./generated/public-catalog.json?url";
+
+const INITIAL_META = { semesters: ["1151", "1142"], departments: [], categories: [], programs: [] };
+let catalogPromise = null;
+function loadPublicCatalog() {
+  if (!catalogPromise) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    catalogPromise = fetch(catalogUrl, { credentials: "omit", signal: controller.signal })
+      .then(res => {
+        if (!res.ok) throw new Error("Could not load public catalog");
+        return res.json();
+      })
+      .then(data => {
+        if (!isPublicCatalog(data)) throw new Error("Invalid public catalog");
+        return data;
+      })
+      .catch(err => { catalogPromise = null; throw err; })
+      .finally(() => clearTimeout(timer));
+  }
+  return catalogPromise;
+}
 
 const PERIODS = Array.from({ length: 14 }, (_, i) => i + 1);
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -104,12 +127,13 @@ export default function App() {
   const [toast, setToast] = useState(null);
 
   // Metadata
-  const [meta, setMeta] = useState({
-    semesters: ["1151", "1142"],
-    departments: [],
-    categories: [],
-    programs: [],
-  });
+  const [liveMeta, setLiveMeta] = useState(null);
+  const [publicCatalog, setPublicCatalog] = useState(null);
+  const meta = liveMeta || publicCatalog?.meta || INITIAL_META;
+  const metaRequest = useRef(null);
+  const metaLoaded = useRef(false);
+  const [sessionError, setSessionError] = useState("");
+  const authSerial = useRef(0);
 
   // Filters
   const [filters, setFilters] = useState({
@@ -128,13 +152,24 @@ export default function App() {
   });
 
   // Courses & Schedule
-  const [courseResult, setCourseResult] = useState({
-    items: [],
-    total: 0,
-    page: 1,
-    totalPages: 1,
+  const [courseRequest, setCourseRequest] = useState(null);
+  const courseQuery = useMemo(() => buildCourseQuery(filters, !!user), [filters, user]);
+  const courseScope = user ? `account:${user.id ?? user.username}` : "guest";
+  const courseKey = `${courseScope}?${courseQuery}`;
+  const latestQuery = useRef(null);
+  latestQuery.current = { key: courseKey, query: courseQuery, authenticated: !!user };
+  const publicCache = useRef(null);
+  if (!publicCache.current) publicCache.current = createPublicCache();
+  const previewPage = useMemo(() => !user && publicCatalog ? queryPublicCatalog(publicCatalog, filters) : null, [user, publicCatalog, filters]);
+  const visiblePage = visibleCoursePage({
+    key: courseKey, request: courseRequest, authenticated: !!user,
+    cached: user ? null : publicCache.current.get(courseQuery), preview: previewPage
   });
-  const [loadingCourses, setLoadingCourses] = useState(true);
+  const courseResult = visiblePage.data;
+  const courseSource = visiblePage.source;
+  const currentRequest = courseRequest?.key === courseKey ? courseRequest : null;
+  const loadingCourses = !currentRequest || currentRequest.status === "loading";
+  const courseError = currentRequest?.status === "error" ? currentRequest.error : "";
   const [allSchedule, setSchedule] = useState([]);
   const [planningSemester, setPlanningSemester] = useState("1151");
   const schedule = useMemo(
@@ -142,9 +177,10 @@ export default function App() {
     [allSchedule, planningSemester],
   );
   const requestSerial = useRef(0);
+  const activeCourseRequest = useRef(null);
+  const debounceTimer = useRef(null);
   const toastTimer = useRef(null);
   const [busy, setBusy] = useState(false);
-  const [courseError, setCourseError] = useState("");
   const [completedCourses, setCompletedCourses] = useState(() => {
     try {
       const saved = localStorage.getItem("ntunhs_completed_courses");
@@ -228,20 +264,49 @@ export default function App() {
     }
   }, []);
 
-  // Load meta & current user on startup
-  useEffect(() => {
-    apiRequest("/api/courses/meta")
-      .then((data) => setMeta(data))
-      .catch(() => {});
+  // Static course data is served by Pages and does not wait for Render.
+  const refreshPublicCatalog = () => loadPublicCatalog()
+    .then(setPublicCatalog)
+    .catch(() => {}); // The live API remains available if the static file fails.
 
-    if (getStoredToken()) {
-      apiRequest("/api/auth/me")
-        .then((data) => setUser(data.user))
-        .catch(() => setStoredToken(""))
-        .finally(() => setAuthReady(true));
-    } else {
-      setAuthReady(true);
+  const refreshMeta = () => {
+    if (metaLoaded.current || metaRequest.current) return metaRequest.current;
+    metaRequest.current = apiRequest("/api/courses/meta", { anonymous: true, timeoutMs: 90000 })
+      .then(validateMeta)
+      .then(data => { metaLoaded.current = true; setLiveMeta(data); })
+      .catch(() => {})
+      .finally(() => { metaRequest.current = null; });
+    return metaRequest.current;
+  };
+
+  const restoreSession = async () => {
+    const serial = ++authSerial.current;
+    const token = getStoredToken();
+    setSessionError("");
+    if (!token) { setAuthReady(true); return; }
+    setAuthReady(false);
+    try {
+      const data = await apiRequest("/api/auth/me", { timeoutMs: 90000 });
+      if (serial !== authSerial.current || token !== getStoredToken()) return;
+      if (!data?.user) throw new Error("Invalid API response");
+      setSelectedCourse(null);
+      setSelectedTeacher(null);
+      setUser(data.user);
+    } catch (err) {
+      if (serial !== authSerial.current || token !== getStoredToken()) return;
+      // Network/cold-start failures must not silently erase a valid credential.
+      if (err.status === 401 || err.status === 403) setStoredToken("");
+      else setSessionError("Unable to verify saved session");
+    } finally {
+      if (serial === authSerial.current) setAuthReady(true);
     }
+  };
+
+  useEffect(() => {
+    refreshPublicCatalog();
+    refreshMeta();
+    restoreSession();
+    return () => { authSerial.current += 1; };
   }, []);
 
   // Load user's schedule when logged in
@@ -286,46 +351,50 @@ export default function App() {
     }
   }, [user]);
 
-  // Debounced AJAX course query (300ms)
-  useEffect(() => {
-    requestSerial.current += 1;
-    setLoadingCourses(true);
-    const timer = setTimeout(() => {
-      fetchCourses();
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [filters, user]);
-
+  // Abort superseded reads and ignore responses from outdated filters/sessions.
   const fetchCourses = async () => {
+    clearTimeout(debounceTimer.current);
+    const { key, query, authenticated } = latestQuery.current;
+    const token = authenticated ? getStoredToken() : "";
     const serial = ++requestSerial.current;
-    setLoadingCourses(true);
-    setCourseError("");
+    activeCourseRequest.current?.abort();
+    const controller = new AbortController();
+    activeCourseRequest.current = controller;
+    setCourseRequest({ key, status: "loading" });
+    if (!metaLoaded.current) refreshMeta();
+    if (!authenticated) refreshPublicCatalog();
+    const isCurrent = () => serial === requestSerial.current &&
+      latestQuery.current.key === key && !controller.signal.aborted &&
+      (!authenticated || token === getStoredToken());
     try {
-      const params = new URLSearchParams();
-      if (filters.semester) params.set("semester", filters.semester);
-      if (filters.department) params.set("department", filters.department);
-      if (filters.category) params.set("category", filters.category);
-      if (user) {
-        if (filters.grade) params.set("grade", filters.grade);
-        if (filters.tag && filters.tag !== "ALL") params.set("tag", filters.tag);
-        if (filters.program && filters.program !== "ALL") params.set("program", filters.program);
-        if (filters.weekday) params.set("weekday", filters.weekday);
-        if (filters.periods.length > 0) params.set("periods", filters.periods.join(","));
-        params.set("matchMode", filters.matchMode);
+      if (authenticated && !token) throw new Error("Sign in required");
+      const data = validateCoursePage(await apiRequest(`/api/courses?${query}`, {
+        anonymous: !authenticated,
+        signal: controller.signal,
+        timeoutMs: 90000
+      }));
+      if (!isCurrent()) return;
+      if (!authenticated) publicCache.current.set(query, data);
+      if (data.page > data.totalPages) {
+        setFilters(prev => ({ ...prev, page: data.totalPages }));
+      } else {
+        setCourseRequest({ key, status: "ready", data });
       }
-      if (filters.keyword.trim()) params.set("keyword", filters.keyword.trim());
-      if (user && filters.hideConflicts) params.set("hideConflicts", "true");
-      params.set("page", String(filters.page));
-      params.set("limit", "10");
-
-      const data = await apiRequest(`/api/courses?${params.toString()}`);
-      if (serial === requestSerial.current) setCourseResult(data);
+      if (!metaLoaded.current) refreshMeta();
     } catch (err) {
-      if (serial === requestSerial.current) setCourseError(err.message);
-    } finally {
-      if (serial === requestSerial.current) setLoadingCourses(false);
+      if (isCurrent()) setCourseRequest({ key, status: "error", error: err?.message || "Request failed" });
     }
   };
+
+  useEffect(() => {
+    // The derived view rejects mismatched keys immediately, even during debounce.
+    debounceTimer.current = setTimeout(fetchCourses, 250);
+    return () => {
+      clearTimeout(debounceTimer.current);
+      requestSerial.current += 1;
+      activeCourseRequest.current?.abort();
+    };
+  }, [courseKey]);
 
   const togglePeriodFilter = (p) => {
     setFilters((prev) => {
@@ -379,8 +448,12 @@ export default function App() {
       return;
     }
     if (busy) return;
-    setBusy(true);
     const addingCourse = courseResult.items.find((c) => c.id === courseId);
+    if (courseSource !== "live" || !addingCourse || addingCourse.previewOnly) {
+      showToast(lang === "zh" ? "請等待即時課程資料更新後再操作。" : "Wait for live course data before making changes.", "error");
+      return;
+    }
+    setBusy(true);
     if (
       addingCourse &&
       allSchedule
@@ -447,14 +520,25 @@ export default function App() {
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
+    const serial = ++authSerial.current;
+    setSessionError("");
+    setAuthReady(true);
     try {
       const endpoint =
         authMode === "login" ? "/api/auth/login" : "/api/auth/register";
       const data = await apiRequest(endpoint, {
         method: "POST",
+        anonymous: true,
         body: JSON.stringify(authForm),
       });
+      if (serial !== authSerial.current) return { ok: false, error: "Session changed; sign in again" };
+      if (!data?.token || !data?.user) throw new Error("Invalid API response");
       setStoredToken(data.token);
+      requestSerial.current += 1;
+      activeCourseRequest.current?.abort();
+      setCourseRequest(null);
+      setSelectedCourse(null);
+      setSelectedTeacher(null);
       setUser(data.user);
       setAuthForm((p) => ({ ...p, password: "" }));
       setActiveTab("search");
@@ -472,6 +556,12 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    authSerial.current += 1;
+    requestSerial.current += 1;
+    activeCourseRequest.current?.abort();
+    setCourseRequest(null);
+    setSessionError("");
+    setAuthReady(true);
     setStoredToken("");
     setUser(null);
     setSchedule([]);
@@ -487,6 +577,12 @@ export default function App() {
     showToast(lang === "zh" ? "已登出系統" : "Signed out");
   };
 
+  const invalidatePublicCatalogCache = () => {
+    publicCache.current.clear();
+    metaLoaded.current = false;
+    refreshMeta();
+  };
+
   const handleAdminCreate = async (e) => {
     if (user?.role !== "admin") { showToast(lang === "zh" ? "需要管理員權限" : "Administrator access required", "error"); return false; }
     e.preventDefault();
@@ -496,6 +592,7 @@ export default function App() {
         body: JSON.stringify(newCourse),
       });
       showToast(lang === "zh" ? "新增課程成功" : "Course created", "success");
+      invalidatePublicCatalogCache();
       fetchCourses();
       return true;
     } catch (err) {
@@ -509,6 +606,7 @@ export default function App() {
     try {
       await apiRequest(`/api/courses/${id}`, { method: "DELETE" });
       showToast(lang === "zh" ? "已刪除課程" : "Course deleted");
+      invalidatePublicCatalogCache();
       fetchCourses();
     } catch (err) {
       showToast(err.message, "error");
@@ -525,6 +623,7 @@ export default function App() {
         body: JSON.stringify(editingCourse),
       });
       showToast(lang === "zh" ? "更新課程成功" : "Course updated", "success");
+      invalidatePublicCatalogCache();
       setEditingCourse(null);
       fetchCourses();
     } catch (err) {
@@ -542,6 +641,7 @@ export default function App() {
         body: JSON.stringify({ courses }),
       });
       showToast(lang === "zh" ? `匯入完成：成功 ${res.inserted} 筆` : `Import complete: ${res.inserted} courses added`, "success");
+      invalidatePublicCatalogCache();
       setImportJson("");
       fetchCourses();
     } catch (err) {
@@ -572,6 +672,7 @@ export default function App() {
 
   const handleToggleCompleted = async (course) => {
     if (!user || !getStoredToken()) { showToast(t.loginPrompt, "error"); return; }
+    if (course.previewOnly || courseSource !== "live") { showToast(lang === "zh" ? "請等待即時課程資料更新後再操作。" : "Wait for live course data before making changes.", "error"); return; }
     const rawCode = String(course.code || "");
     const baseCode = rawCode.split("_")[0];
     const subjCode = baseCode.length >= 9 ? baseCode.slice(5, 9) : "";
@@ -878,12 +979,15 @@ export default function App() {
           setActiveTab,
           user,
           authReady,
+          sessionError,
+          restoreSession,
           toast,
           setToast,
           meta,
           filters,
           setFilters,
           courseResult,
+          courseSource,
           loadingCourses,
           courseError,
           busy,

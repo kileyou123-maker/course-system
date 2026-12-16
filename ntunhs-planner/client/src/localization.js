@@ -145,6 +145,13 @@ function translateEnrollmentNote(value) {
 }
 
 const ERRORS = [
+  ["伺服器連線逾時，請稍後重試。", "Request timed out"],
+  ["操作連線逾時，請先確認結果，不要直接重複提交。", "Write request timed out; verify its result before retrying"],
+  ["暫時無法驗證先前的登入，請重試或重新登入。", "Unable to verify saved session"],
+  ["伺服器回傳的資料格式異常。", "Invalid course response"],
+  ["伺服器回傳的資料格式異常。", "Invalid API response"],
+  ["登入狀態已變更，請重新登入。", "Session changed; sign in again"],
+  ["請先登入。", "Sign in required"],
   ["請輸入帳號與密碼", "Enter your username and password."],
   ["帳號或密碼錯誤", "Incorrect username or password."],
   ["帳號至少 3 碼、密碼至少 8 碼且需填寫姓名", "Use a username of at least 3 characters, a password of at least 8 characters, and enter your name."],

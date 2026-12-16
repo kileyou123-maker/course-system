@@ -145,12 +145,15 @@ function MaterialPlanner({
     setActiveTab,
     user,
     authReady,
+    sessionError,
+    restoreSession,
     toast,
     setToast,
     meta,
     filters,
     setFilters,
     courseResult,
+    courseSource = "live",
     loadingCourses,
     courseError,
     busy,
@@ -321,7 +324,7 @@ function MaterialPlanner({
   }}>
       <Choice label={L("規劃學期", "Planning semester")} value={planningSemester} options={semesters} onChange={setPlanningSemester} />
     </Box>;
-  const pagination = <TablePagination component="div" count={courseResult.total} page={Math.max(0, filters.page - 1)} rowsPerPage={10} rowsPerPageOptions={[]} onPageChange={(_, v) => setFilters(p => ({
+  const pagination = <TablePagination component="div" count={courseResult.total} page={Math.max(0, Math.min(filters.page, courseResult.totalPages || 1) - 1)} rowsPerPage={10} rowsPerPageOptions={[]} onPageChange={(_, v) => setFilters(p => ({
     ...p,
     page: v + 1
   }))} labelDisplayedRows={({
@@ -329,6 +332,27 @@ function MaterialPlanner({
     to,
     count
   }) => L(`${from}–${to}／共 ${count} 門`, `${from}–${to} of ${count}`)} getItemAriaLabel={v => ({ next: L("下一頁", "Next page"), previous: L("上一頁", "Previous page"), first: L("第一頁", "First page"), last: L("最後一頁", "Last page") })[v]} />;
+  const isPreview = courseSource === "snapshot" || courseSource === "cache";
+  const catalogNotice = <>
+      {loadingCourses && <LinearProgress aria-label={L("載入即時課程", "Loading live courses")} />}
+      {isPreview && <Alert sx={{ mt: loadingCourses ? 1 : 0, mb: 2 }} severity={courseError ? "warning" : "info"}
+        action={courseError ? <Button color="inherit" onClick={fetchCourses}>{L("重試連線", "Retry connection")}</Button> : undefined}>
+        {courseSource === "snapshot"
+          ? L("公開課程快照（僅供查詢，可能不是最新資料）。", "Public course snapshot (read-only; may not be current).")
+          : L("暫顯示最近查詢的課程資料。", "Showing recently retrieved course data.")}
+        {" "}{loadingCourses
+          ? L("正在連線更新即時資料；免費後端可能需要約一分鐘啟動。你可以先搜尋、篩選及翻頁。", "Connecting to live data; the free backend may need about a minute to start. You can search, filter and browse now.")
+          : courseError ? L("目前無法取得即時資料，可稍後重試。", "Live data is unavailable. Retry when the server is ready.") : ""}
+        {courseError && <Typography variant="caption" display="block">{errorLabel(courseError, zh)}</Typography>}
+      </Alert>}
+      {!isPreview && loadingCourses && <Alert severity="info" sx={{ mt: 1, mb: 2 }}>
+        {L("正在取得即時資料，免費後端休眠後可能需要約一分鐘啟動。", "Connecting to the backend. A sleeping free server may need about a minute to start.")}
+      </Alert>}
+      {!isPreview && courseError && <Alert severity="error" sx={{ mb: 2 }}
+        action={<Button color="inherit" onClick={fetchCourses}>{L("重試", "Retry")}</Button>}>
+        {errorLabel(courseError, zh)}
+      </Alert>}
+    </>;
   const nav = <Box sx={{
     width: desktop ? "100%" : 240,
     height: "100%",
@@ -738,7 +762,7 @@ function MaterialPlanner({
               borderBottom: 1,
               borderColor: "divider"
             }]}>
-                  {[[L("目前查詢課程", "Courses found"), courseResult.total], ...(user ? [[L("本學期預排學分", "Planned credits"), scheduleStats.total], [L("自行備註已修", "Self-reported credits"), gradProgress.completedTotal]] : [])].map(([label, value]) => <Box key={label}>
+                  {[[L("目前查詢課程", "Courses found"), courseSource === "none" ? "—" : courseResult.total], ...(user ? [[L("本學期預排學分", "Planned credits"), scheduleStats.total], [L("自行備註已修", "Self-reported credits"), gradProgress.completedTotal]] : [])].map(([label, value]) => <Box key={label}>
                       <Typography variant="body2" color="text.secondary">
                         {label}
                       </Typography>
@@ -761,7 +785,7 @@ function MaterialPlanner({
                         </Button>}>
                       {filtersForm}
                     </Surface>
-                    <Surface title={L(`課程列表（${courseResult.total}）`, `Courses (${courseResult.total})`)} action={wide && <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)} aria-label={L("檢視方式", "Result view")}>
+                    <Surface title={courseSource === "none" ? L("課程列表", "Courses") : L(`課程列表（${courseResult.total}）`, `Courses (${courseResult.total})`)} action={wide && <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)} aria-label={L("檢視方式", "Result view")}>
                             <ToggleButton value="list" aria-label={L("列表", "List")}>
                               <ViewList fontSize="small" />
                             </ToggleButton>
@@ -774,12 +798,10 @@ function MaterialPlanner({
                   }}>
                         {["ALL", ...meta.categories].map(v => <Tab key={v} value={v} label={v === "ALL" ? L("全部", "All") : category(v)} />)}
                       </Tabs>
-                      {loadingCourses && <LinearProgress aria-label={L("載入課程", "Loading courses")} />}{" "}
-                      {courseError ? <Alert severity="error" action={<Button color="inherit" onClick={fetchCourses}>
-                              {L("重試", "Retry")}
-                            </Button>}>
-                          {errorLabel(courseError, zh)}
-                        </Alert> : !loadingCourses && !courseResult.items.length ? <EmptyState text={L("沒有符合條件的課程，試試放寬條件。", "No matching courses. Try broadening your filters.")}>
+                      {catalogNotice}
+                      {courseSource === "none" ? null : !courseResult.items.length ? <EmptyState text={isPreview
+                        ? L("暫存資料中沒有符合條件的課程；即時資料可能不同。", "No matching courses in the preview; live results may differ.")
+                        : L("沒有符合條件的課程，試試放寬條件。", "No matching courses. Try broadening your filters.")}>
                           <Button variant="outlined" onClick={handleResetFilters}>
                             {L("重設篩選", "Reset filters")}
                           </Button>
@@ -1085,7 +1107,8 @@ function MaterialPlanner({
                   </Tabs>
                   {adminTab === "catalog" ? <Stack spacing={3}>
                       {filtersForm}
-                      <TableContainer>
+                      {catalogNotice}
+                      {courseSource === "live" && <TableContainer>
                         <Table sx={{
                   minWidth: 600
                 }}>
@@ -1117,8 +1140,8 @@ function MaterialPlanner({
                               </TableRow>)}
                           </TableBody>
                         </Table>
-                      </TableContainer>
-                      {pagination}
+                      </TableContainer>}
+                      {courseSource === "live" && courseResult.total > 0 && pagination}
                     </Stack> : <Stack spacing={3}>
                       <Alert severity="info">
                         {L("貼上JSON課程陣列。代碼、中文課名與教師為必填；重複代碼會略過。", "Paste a JSON array. Code, Chinese course name and instructor are required. Duplicate codes are skipped.")}
@@ -1221,9 +1244,12 @@ function MaterialPlanner({
                       grade: v
                     }))} />
                           </>}
+                        {!authReady && <Alert severity="info">{L("正在驗證先前的登入，後端啟動可能需要一點時間。", "Checking your saved session; the backend may be starting.")}</Alert>}
+                        {sessionError && <Alert severity="warning" action={<Button color="inherit" disabled={saving || !authReady} onClick={restoreSession}>{L("重試", "Retry")}</Button>}>{errorLabel(sessionError, zh)}</Alert>}
                         {authError && <Alert severity="error">{errorLabel(authError, zh)}</Alert>}
+                        {saving && <Alert severity="info">{L("正在與後端連線，請稍候；請勿重複提交。", "Connecting to the backend. Please wait and do not submit again.")}</Alert>}
                         <Button variant="contained" type="submit" disabled={saving}>
-                          {saving ? <CircularProgress size={22} /> : authMode === "login" ? L("登入", "Sign in") : L("註冊並登入", "Register and sign in")}
+                          {saving ? <CircularProgress size={22} aria-label={L("處理中", "Processing")} /> : authMode === "login" ? L("登入", "Sign in") : L("註冊並登入", "Register and sign in")}
                         </Button>
                         <Button onClick={() => {
                     setAuthMode(authMode === "login" ? "register" : "login");
@@ -1268,6 +1294,9 @@ function MaterialPlanner({
         </DialogTitle>
         <DialogContent dividers>
           {selectedCourse && <Stack spacing={3}>
+              {selectedCourse.previewOnly && <Alert severity="info">
+                {L("這是公開資料快照，不代表即時開課或修課資格；請以即時資料及校方公告為準。", "This is a public snapshot, not live availability or eligibility. Verify current data and university rules.")}
+              </Alert>}
               {courseTags(selectedCourse)}
               <Table size="small">
                 <TableBody>
