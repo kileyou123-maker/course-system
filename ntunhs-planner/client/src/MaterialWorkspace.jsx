@@ -5,12 +5,7 @@ const DAYS = [1, 2, 3, 4, 5, 6, 7],
   PERIODS = Array.from({
     length: 14
   }, (_, i) => i + 1);
-const enCategory = {
-  "專業必修(系所)": "Major required",
-  "專業選修(系所)": "Major elective",
-  "通識必修(通識)": "General required",
-  "通識選修(通識)": "General elective"
-};
+import { categoryLabel, departmentLabel, tagLabel, roomLabel, titleLabel, teacherDetailLabel, courseName, programName, teacherName, noteLabel, summaryLabel, errorLabel } from "./localization.js";
 const semester = (s, zh) => s === "ALL" ? zh ? "全部學期" : "All semesters" : zh ? `${s?.slice(0, -1)} 學年 第 ${s?.slice(-1)} 學期` : `Year ${s?.slice(0, -1)} · Semester ${s?.slice(-1)}`;
 function Choice({
   label,
@@ -231,6 +226,10 @@ function MaterialPlanner({
   };
   useEffect(() => {
     document.documentElement.lang = zh ? "zh-Hant" : "en";
+    document.title = zh ? "北護課程規劃" : "NTUNHS Course Planner";
+    document.querySelector('meta[name="description"]')?.setAttribute("content", zh
+      ? "探索北護課程、建立預排課表與追蹤自行備註修課進度。"
+      : "Explore NTUNHS courses, build a semester plan and track self-reported credits.");
   }, [zh]);
   useEffect(() => {
     const sync = () => {
@@ -262,11 +261,14 @@ function MaterialPlanner({
     [key]: value,
     page: 1
   }));
-  const name = x => zh ? x.name_zh : x.name_en || x.name_zh,
-    category = v => zh ? v : enCategory[v] || v;
+  const name = x => courseName(x, zh),
+    category = v => categoryLabel(v, zh),
+    department = v => departmentLabel(v, zh),
+    room = v => roomLabel(v, zh),
+    instructor = x => teacherName(x.teacher_name || x.teacher?.name, x.teacher?.name_en || x.teacher_en, zh);
   const planned = x => allSchedule.some(s => s.id === x.id);
   const conflict = x => allSchedule.find(s => s.id !== x.id && s.semester === x.semester && s.weekday === x.weekday && (s.period_mask & x.period_mask) > 0);
-  const reason = x => x.eligibility?.eligible === false ? zh ? x.eligibility.reason_zh : x.eligibility.reason_en : conflict(x) ? L(`與「${name(conflict(x))}」衝堂`, `Conflicts with ${name(conflict(x))}`) : "";
+  const reason = x => x.eligibility?.eligible === false ? noteLabel(x.eligibility.reason_zh, x.eligibility.reason_en, zh) || L("不符合修課資格", "Ineligible") : conflict(x) ? L(`與「${name(conflict(x))}」衝堂`, `Conflicts with ${name(conflict(x))}`) : "";
   const remove = x => setConfirm({
     title: L("移除預排課程？", "Remove planned course?"),
     text: L(`將「${name(x)}」從預排移除，不影響已修備註。`, `Remove ${name(x)} from your plan?`),
@@ -278,7 +280,7 @@ function MaterialPlanner({
     flexWrap: "wrap"
   }}>
       <Chip size="small" variant="outlined" color={x.category?.includes("必修") ? "primary" : "default"} label={category(x.category)} />
-      {x.programs?.map(p => <Chip size="small" variant="outlined" key={p.code} label={zh ? p.name : p.name_en} />)}
+      {x.programs?.map(p => <Chip size="small" variant="outlined" key={p.code} label={programName(p, zh)} />)}
       {user && isCourseCompleted(x) && <Chip size="small" color="primary" label={L("已備註修過", "Self-reported")} />}
     </Stack>;
   const courseTitle = x => <Box>
@@ -326,7 +328,7 @@ function MaterialPlanner({
     from,
     to,
     count
-  }) => L(`${from}–${to}／共 ${count} 門`, `${from}–${to} of ${count}`)} getItemAriaLabel={v => v === "next" ? L("下一頁", "Next page") : L("上一頁", "Previous page")} />;
+  }) => L(`${from}–${to}／共 ${count} 門`, `${from}–${to} of ${count}`)} getItemAriaLabel={v => ({ next: L("下一頁", "Next page"), previous: L("上一頁", "Previous page"), first: L("第一頁", "First page"), last: L("最後一頁", "Last page") })[v]} />;
   const nav = <Box sx={{
     width: desktop ? "100%" : 240,
     height: "100%",
@@ -449,7 +451,7 @@ function MaterialPlanner({
         gap: 2
       }}>
           <Choice label={L("查詢學期", "Search semester")} value={filters.semester} options={[["ALL", L("全部學期", "All semesters")], ...semesters]} onChange={v => filter("semester", v)} />
-          <Choice label={L("開課系所", "Department")} value={filters.department} options={[["ALL", L("全部系所", "All departments")], ...meta.departments.map(d => [d, d])]} onChange={v => filter("department", v)} />
+          <Choice label={L("開課系所", "Department")} value={filters.department} options={[["ALL", L("全部系所", "All departments")], ...meta.departments.map(d => [d, department(d)])]} onChange={v => filter("department", v)} />
           <Choice label={L("課程類別", "Category")} value={filters.category} options={[["ALL", L("全部課別", "All categories")], ...meta.categories.map(x => [x, category(x)])]} onChange={v => filter("category", v)} />
         </Box>
         {user && <Accordion disableGutters elevation={0} sx={{
@@ -487,11 +489,11 @@ function MaterialPlanner({
             }, {
               key: "tag",
               label: L("課程分類", "Course tag"),
-              options: [["ALL", L("不限分類", "All tags")], ...["跨域課程", "EMI全英語授課", "全英語授課", "遠距教學課程", "跨校", "程式設計課程"].map(t => [t, t])]
+              options: [["ALL", L("不限分類", "All tags")], ...["跨域課程", "EMI全英語授課", "全英語授課", "遠距教學課程", "跨校", "程式設計課程", "混合式遠距教學", "跨系課程"].map(t => [t, tagLabel(t, zh)])]
             }, {
               key: "program",
               label: L("跨系學程", "Program"),
-              options: [["ALL", L("不限學程", "All programs")], ...meta.programs.map(p => [p.code, zh ? p.name : p.name_en])]
+              options: [["ALL", L("不限學程", "All programs")], ...meta.programs.map(p => [p.code, programName(p, zh)])]
             }, {
               key: "weekday",
               label: L("上課星期", "Weekday"),
@@ -666,9 +668,9 @@ function MaterialPlanner({
           }} aria-label={darkMode ? L("切換淺色模式", "Switch to light") : L("切換深色模式", "Switch to dark")} onClick={() => setDarkMode(!darkMode)}>
               {darkMode ? <LightMode /> : <DarkMode />}
             </IconButton>
-            {wide && <Button startIcon={<Language />} onClick={() => setLang(zh ? "en" : "zh")}>
+            <Button size="small" startIcon={wide ? <Language /> : undefined} aria-label={L("切換英文", "Switch to Traditional Chinese")} onClick={() => setLang(zh ? "en" : "zh")} sx={{ minWidth: 40, whiteSpace: "nowrap" }}>
                 {zh ? "EN" : "中文"}
-              </Button>}
+              </Button>
             <Tooltip title={user?.name || L("登入", "Sign in")}>
               <IconButton aria-label={L("我的帳號", "My account")} onClick={() => go("auth")}>
                 {user ? <Avatar sx={{
@@ -720,7 +722,7 @@ function MaterialPlanner({
                 </Alert>
                 <List>
                   {sharedView.items.map(x => <ListItem key={x.id}>
-                      <ListItemText primary={name(x)} secondary={`${names[x.weekday]} ${x.periods} · ${x.room}`} />
+                      <ListItemText primary={name(x)} secondary={`${names[x.weekday]} ${x.periods} · ${room(x.room)}`} />
                     </ListItem>)}
                 </List>
               </Surface>}
@@ -776,7 +778,7 @@ function MaterialPlanner({
                       {courseError ? <Alert severity="error" action={<Button color="inherit" onClick={fetchCourses}>
                               {L("重試", "Retry")}
                             </Button>}>
-                          {courseError}
+                          {errorLabel(courseError, zh)}
                         </Alert> : !loadingCourses && !courseResult.items.length ? <EmptyState text={L("沒有符合條件的課程，試試放寬條件。", "No matching courses. Try broadening your filters.")}>
                           <Button variant="outlined" onClick={handleResetFilters}>
                             {L("重設篩選", "Reset filters")}
@@ -813,13 +815,13 @@ function MaterialPlanner({
                                 name: x.teacher_name,
                                 name_en: x.teacher_en
                               })}>
-                                        {zh ? x.teacher_name : x.teacher_en || x.teacher_name}
+                                        {instructor(x)}
                                       </Button>
                                       <Typography variant="body2">
                                         {names[x.weekday]} {x.periods}
                                       </Typography>
                                       <Typography variant="caption" color="text.secondary">
-                                        {x.room}
+                                        {room(x.room)}
                                       </Typography>
                                     </Stack>
                                   </TableCell>
@@ -846,7 +848,7 @@ function MaterialPlanner({
                                 </Stack>
                                 {courseTags(x)}
                                 <Typography variant="body2" color="text.secondary">
-                                  {names[x.weekday]} {x.periods} · {x.room} ·{" "}
+                                  {names[x.weekday]} {x.periods} · {room(x.room)} ·{" "}
                                   {semester(x.semester, zh)}
                                 </Typography>
                                 <Button size="small" sx={{
@@ -856,7 +858,7 @@ function MaterialPlanner({
                           name: x.teacher_name,
                           name_en: x.teacher_en
                         })}>
-                                  {zh ? x.teacher_name : x.teacher_en || x.teacher_name}
+                                  {instructor(x)}
                                 </Button>
                                 {user && reason(x) && <Alert severity="warning">{reason(x)}</Alert>}
                                 {actions(x)}
@@ -963,7 +965,7 @@ function MaterialPlanner({
                                   </IconButton>}>
                                 <ListItemText primary={<Button onClick={() => setSelectedCourse(x)}>
                                       {name(x)}
-                                    </Button>} secondary={`${x.periods} · ${x.room} · ${x.credits} ${L("學分", "cr")}`} />
+                                    </Button>} secondary={`${x.periods} · ${room(x.room)} · ${x.credits} ${L("學分", "cr")}`} />
                               </ListItem>)}
                         </List>
                         {!schedule.some(x => x.weekday === day) && <Typography color="text.secondary">
@@ -1034,7 +1036,7 @@ function MaterialPlanner({
                       <AccordionDetails>
                         {gradProgress.lists[key]?.length ? <List dense>
                             {gradProgress.lists[key].map((x, i) => <ListItem key={`${x.code}-${i}`}>
-                                <ListItemText primary={x.name_zh} secondary={x.isPlanned ? L("預排", "Planned") : L("自行備註", "Self-reported")} />
+                                <ListItemText primary={name(x)} secondary={x.isPlanned ? L("預排", "Planned") : L("自行備註", "Self-reported")} />
                                 <Typography>
                                   {x.credits} {L("學分", "cr")}
                                 </Typography>
@@ -1096,7 +1098,7 @@ function MaterialPlanner({
                             {courseResult.items.map(x => <TableRow key={x.id}>
                                 <TableCell>{courseTitle(x)}</TableCell>
                                 <TableCell>{x.semester}</TableCell>
-                                <TableCell>{x.teacher_name}</TableCell>
+                                <TableCell>{instructor(x)}</TableCell>
                                 <TableCell>
                                   <IconButton aria-label={L(`編輯 ${name(x)}`, `Edit ${name(x)}`)} onClick={() => setEditingCourse({
                           ...x
@@ -1121,7 +1123,7 @@ function MaterialPlanner({
                       <Alert severity="info">
                         {L("貼上JSON課程陣列。代碼、中文課名與教師為必填；重複代碼會略過。", "Paste a JSON array. Code, Chinese course name and instructor are required. Duplicate codes are skipped.")}
                       </Alert>
-                      <TextField multiline rows={10} label={L("JSON匯入內容", "JSON import content")} value={importJson} onChange={e => setImportJson(e.target.value)} placeholder='[{"code":"DEMO01","name_zh":"示範課程","teacher_name":"示範教師"}]' />
+                      <TextField multiline rows={10} label={L("JSON匯入內容", "JSON import content")} value={importJson} onChange={e => setImportJson(e.target.value)} placeholder={L('[{"code":"DEMO01","name_zh":"示範課程","teacher_name":"示範教師"}]', '[{"code":"DEMO01","name_zh":"Example course","teacher_name":"Example instructor"}]')} />
                       <Button variant="contained" startIcon={<UploadFile />} disabled={!importJson.trim()} sx={{
                 alignSelf: "start"
               }} onClick={() => {
@@ -1159,7 +1161,7 @@ function MaterialPlanner({
                       <Box>
                         <Typography>{user.username}</Typography>
                         <Typography color="text.secondary">
-                          {user.department} · {user.grade} {L("年級", "grade")}
+                          {department(user.department)} · {L(`${user.grade} 年級`, `Grade ${user.grade}`)}
                         </Typography>
                       </Box>
                     </Stack>
@@ -1210,7 +1212,7 @@ function MaterialPlanner({
                       ...p,
                       name: e.target.value
                     }))} />
-                            <Choice label={L("系所", "Department")} value={authForm.department} options={meta.departments.map(d => [d, d])} onChange={v => setAuthForm(p => ({
+                            <Choice label={L("系所", "Department")} value={authForm.department} options={meta.departments.map(d => [d, department(d)])} onChange={v => setAuthForm(p => ({
                       ...p,
                       department: v
                     }))} />
@@ -1219,7 +1221,7 @@ function MaterialPlanner({
                       grade: v
                     }))} />
                           </>}
-                        {authError && <Alert severity="error">{authError}</Alert>}
+                        {authError && <Alert severity="error">{errorLabel(authError, zh)}</Alert>}
                         <Button variant="contained" type="submit" disabled={saving}>
                           {saving ? <CircularProgress size={22} /> : authMode === "login" ? L("登入", "Sign in") : L("註冊並登入", "Register and sign in")}
                         </Button>
@@ -1269,7 +1271,7 @@ function MaterialPlanner({
               {courseTags(selectedCourse)}
               <Table size="small">
                 <TableBody>
-                  {[[L("代碼", "Code"), selectedCourse.code], [L("學期", "Semester"), semester(selectedCourse.semester, zh)], [L("學分", "Credits"), selectedCourse.credits], [L("時間與地點", "Time and room"), `${names[selectedCourse.weekday]} ${selectedCourse.periods} · ${selectedCourse.room}`]].map(([a, b]) => <TableRow key={a}>
+                  {[[L("代碼", "Code"), selectedCourse.code], [L("學期", "Semester"), semester(selectedCourse.semester, zh)], [L("學分", "Credits"), selectedCourse.credits], [L("時間與地點", "Time and room"), `${names[selectedCourse.weekday]} ${selectedCourse.periods} · ${room(selectedCourse.room)}`]].map(([a, b]) => <TableRow key={a}>
                       <TableCell component="th">{a}</TableCell>
                       <TableCell sx={{
                   overflowWrap: "anywhere"
@@ -1283,14 +1285,17 @@ function MaterialPlanner({
                 {L("教學計畫摘要", "Syllabus summary")}
               </Typography>
               <Typography>
-                {(zh ? selectedCourse.syllabus_summary_zh : selectedCourse.syllabus_summary_en) || L("尚未提供摘要，請洽教師。", "No summary provided. Contact the instructor.")}
+                {summaryLabel(selectedCourse.syllabus_summary_zh, selectedCourse.syllabus_summary_en, zh) || L("尚未提供摘要，請洽教師。", "No summary provided. Contact the instructor.")}
               </Typography>
-              {selectedCourse.restriction_note_zh && <Alert severity="info">
-                  {zh ? selectedCourse.restriction_note_zh : selectedCourse.restriction_note_en || selectedCourse.restriction_note_zh}
+              {(selectedCourse.restriction_note_zh || selectedCourse.restriction_note_en) && <Alert severity="info">
+                  {noteLabel(selectedCourse.restriction_note_zh, selectedCourse.restriction_note_en, zh)}
                 </Alert>}
-              {selectedCourse.exemption_note_zh && <Alert severity="warning">
-                  {zh ? selectedCourse.exemption_note_zh : selectedCourse.exemption_note_en || selectedCourse.exemption_note_zh}
+              {(selectedCourse.exemption_note_zh || selectedCourse.exemption_note_en) && <Alert severity="warning">
+                  {noteLabel(selectedCourse.exemption_note_zh, selectedCourse.exemption_note_en, zh)}
                 </Alert>}
+              {!zh && (selectedCourse.restriction_note_zh || selectedCourse.exemption_note_zh) && <Typography variant="caption" color="text.secondary">
+                English translations are for reference. Check the original Chinese course restrictions and university rules.
+              </Typography>}
               <Typography variant="caption" color="text.secondary">
                 {L("加入預排不等同完成正式選課。", "Adding to a plan does not complete official registration.")}
               </Typography>
@@ -1304,18 +1309,21 @@ function MaterialPlanner({
       </Dialog>
       <Dialog open={!!selectedTeacher} onClose={() => setSelectedTeacher(null)} fullWidth maxWidth="sm">
         <DialogTitle>
-          {selectedTeacher?.name} {selectedTeacher?.title}
+          {teacherName(selectedTeacher?.name, selectedTeacher?.name_en, zh)} {titleLabel(selectedTeacher?.title, zh)}
         </DialogTitle>
         <DialogContent dividers>
           {selectedTeacher && <Stack spacing={2}>
-              <Typography color="text.secondary">
-                {selectedTeacher.name_en}
-              </Typography>
+              {(zh ? selectedTeacher.name_en && selectedTeacher.name_en !== selectedTeacher.name : selectedTeacher.name && selectedTeacher.name_en && selectedTeacher.name !== selectedTeacher.name_en) && <Typography color="text.secondary">
+                {zh ? selectedTeacher.name_en : selectedTeacher.name}
+              </Typography>}
+              {!zh && (!selectedTeacher.name_en || selectedTeacher.name_en === selectedTeacher.name) && <Typography variant="caption" color="text.secondary">
+                English name not provided; original name shown.
+              </Typography>}
               {[["department", L("系所", "Department")], ["email", "Email"], ["ext", L("分機", "Extension")], ["expertise", L("專長", "Expertise")], ["lab", L("實驗室", "Lab")]].map(([k, l]) => <Box key={k}>
                   <Typography variant="caption" color="text.secondary">
                     {l}
                   </Typography>
-                  <Typography>{selectedTeacher[k] || "—"}</Typography>
+                  <Typography>{(k === "department" ? department(selectedTeacher[k]) : ["expertise", "lab"].includes(k) ? teacherDetailLabel(selectedTeacher[k], zh) : selectedTeacher[k]) || "—"}</Typography>
                 </Box>)}
             </Stack>}
         </DialogContent>
@@ -1408,7 +1416,7 @@ function MaterialPlanner({
       horizontal: "center"
     }}>
         {toast ? <Alert variant="filled" severity={toast.type === "error" ? "error" : toast.type === "success" ? "success" : "info"} onClose={() => setToast(null)}>
-            {toast.message}
+            {toast.type === "error" ? errorLabel(toast.message, zh) : toast.message}
           </Alert> : undefined}
       </Snackbar>
     </Box>;
@@ -1424,7 +1432,7 @@ function MaterialCourseForm({
 }) {
   const L = (a, b) => zh ? a : b,
     [saving, setSaving] = useState(false);
-  const fields = [...(!editing ? [["code", L("課程代碼", "Code"), "text"], ["semester", L("學期", "Semester"), "text"], ["department", L("系所", "Department"), "department"]] : []), ["name_zh", L("中文課名", "Chinese name"), "text"], ["name_en", L("英文課名", "English name"), "text"], ["teacher_name", L("授課教師", "Instructor"), "text"], ["credits", L("學分", "Credits"), "number"], ["category", L("課別", "Category"), "category"], ["weekday", L("星期", "Weekday"), "weekday"], ["periods", L("節次，例如5,6,7", "Periods, e.g. 5,6,7"), "text"], ["room", L("教室", "Room"), "text"], ["min_grade", L("最低修課年級", "Minimum grade"), "number"], ...(editing ? [["restriction_note_zh", L("修課限制", "Restriction"), "text"]] : [])];
+  const fields = [...(!editing ? [["code", L("課程代碼", "Code"), "text"], ["semester", L("學期", "Semester"), "text"], ["department", L("系所", "Department"), "department"]] : []), ["name_zh", L("中文課名", "Chinese name"), "text"], ["name_en", L("英文課名", "English name"), "text"], ["teacher_name", L("授課教師", "Instructor"), "text"], ["credits", L("學分", "Credits"), "number"], ["category", L("課別", "Category"), "category"], ["weekday", L("星期", "Weekday"), "weekday"], ["periods", L("節次，例如5,6,7", "Periods, e.g. 5,6,7"), "text"], ["room", L("教室", "Room"), "text"], ["min_grade", L("最低修課年級", "Minimum grade"), "number"], ...(editing ? [["restriction_note_zh", L("中文修課限制", "Restriction (Chinese)"), "text"]] : [])];
   return <Box component="form" onSubmit={async e => {
     e.preventDefault();
     setSaving(true);
@@ -1442,7 +1450,7 @@ function MaterialCourseForm({
       },
       gap: 2
     }}>
-        {fields.map(([key, label, type]) => ["category", "department", "weekday"].includes(type) ? <Choice key={key} label={label} value={value[key]} options={type === "weekday" ? DAYS.map(d => [d, String(d)]) : meta[type === "category" ? "categories" : "departments"].map(v => [v, v])} onChange={v => onChange(p => ({
+        {fields.map(([key, label, type]) => ["category", "department", "weekday"].includes(type) ? <Choice key={key} label={label} value={value[key]} options={type === "weekday" ? DAYS.map(d => [d, zh ? ["", "週一", "週二", "週三", "週四", "週五", "週六", "週日"][d] : ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][d]]) : meta[type === "category" ? "categories" : "departments"].map(v => [v, type === "category" ? categoryLabel(v, zh) : departmentLabel(v, zh)])} onChange={v => onChange(p => ({
         ...p,
         [key]: v
       }))} /> : <TextField key={key} label={label} type={type} required={["code", "name_zh", "teacher_name", "periods", "semester"].includes(key)} value={value[key] ?? ""} onChange={e => onChange(p => ({
@@ -1474,3 +1482,4 @@ function MaterialCourseForm({
       </Stack>
     </Box>;
 }
+

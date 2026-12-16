@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useRef, lazy, Suspense } from "react";
 import { apiRequest, getStoredToken, setStoredToken } from "./api.js";
 const MaterialWorkspace = lazy(() => import("./MaterialWorkspace.jsx"));
 import { MESSAGES } from "./i18n.js";
+import { courseName } from "./localization.js";
 
 const PERIODS = Array.from({ length: 14 }, (_, i) => i + 1);
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -70,7 +71,14 @@ const MED_PROGRAM_SET = new Set(
 );
 
 export default function App() {
-  const [lang, setLang] = useState("zh");
+  const [lang, setLang] = useState(() => {
+    try { return localStorage.getItem("ntunhs_language") === "en" ? "en" : "zh"; }
+    catch { return "zh"; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("ntunhs_language", lang); }
+    catch { /* Ignore storage errors */ }
+  }, [lang]);
   const t = MESSAGES[lang];
   const [darkMode, setDarkMode] = useState(() => {
     try {
@@ -533,7 +541,7 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({ courses }),
       });
-      showToast(`匯入完成：成功 ${res.inserted} 筆`, "success");
+      showToast(lang === "zh" ? `匯入完成：成功 ${res.inserted} 筆` : `Import complete: ${res.inserted} courses added`, "success");
       setImportJson("");
       fetchCourses();
     } catch (err) {
@@ -589,10 +597,10 @@ export default function App() {
           res.completed
             ? lang === "zh"
               ? `已備註「${course.name_zh}」為已修過`
-              : `Marked "${course.name_en}" as completed`
+              : `Marked "${courseName(course, false)}" as completed`
             : lang === "zh"
               ? `已取消「${course.name_zh}」的已修過備註`
-              : `Unmarked "${course.name_en}"`,
+              : `Unmarked "${courseName(course, false)}"`,
           "info",
         );
       } catch (err) {
@@ -637,10 +645,10 @@ export default function App() {
       !exists
         ? lang === "zh"
           ? `已備註「${course.name_zh}」為已修過`
-          : `Marked "${course.name_en}" as completed`
+          : `Marked "${courseName(course, false)}" as completed`
         : lang === "zh"
           ? `已取消「${course.name_zh}」的已修過備註`
-          : `Unmarked "${course.name_en}"`,
+          : `Unmarked "${courseName(course, false)}"`,
       "info",
     );
   };
@@ -757,7 +765,7 @@ export default function App() {
       const norm = normalizeCourseName(c.name_zh);
       const inAi = AI_PROGRAM_SET.has(norm);
       const inMed = MED_PROGRAM_SET.has(norm);
-      const item = { code: c.code, name_zh: c.name_zh, credits: cr, isPlanned };
+      const item = { code: c.code, name_zh: c.name_zh, name_en: c.name_en, credits: cr, isPlanned };
 
       lists.all.push(item);
       if (bucket === "genReq") lists.genReq.push(item);
@@ -856,7 +864,7 @@ export default function App() {
     <Suspense
       fallback={
         <div role="status" style={{ padding: 32 }}>
-          載入介面…
+          {lang === "zh" ? "載入介面…" : "Loading workspace…"}
         </div>
       }
     >
@@ -938,3 +946,4 @@ export default function App() {
     </Suspense>
   );
 }
+
