@@ -7,6 +7,7 @@ on:
       - 'ntunhs-planner/client/**'
       - 'ntunhs-planner/server/hosted-render.mjs'
       - 'ntunhs-planner/server/seed_history.json'
+      - 'ntunhs-planner/tests/**'
       - 'retro-rhythm/**'
       - '.github/workflows/ntunhs-pages.yml'
 permissions:
@@ -25,6 +26,11 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
+        working-directory: ntunhs-planner/client
+      - name: Check course and session regressions
+        run: node --test tests/catalog.test.mjs tests/localization.test.mjs tests/reliability.test.mjs
+        working-directory: ntunhs-planner
+      - run: npm run test:ui
         working-directory: ntunhs-planner/client
       - run: npm run build
         working-directory: ntunhs-planner/client

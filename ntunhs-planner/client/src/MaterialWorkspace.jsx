@@ -1,12 +1,16 @@
-import { useState, useEffect, useId } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { ThemeProvider, createTheme, CssBaseline, Box, AppBar, Toolbar, Drawer, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Typography, Button, IconButton, TextField, FormControl, InputLabel, Select, MenuItem, Stack, Paper, Divider, Chip, Table, TableHead, TableBody, TableRow, TableCell, TableContainer, TablePagination, Dialog, DialogTitle, DialogContent, DialogActions, Snackbar, Alert, LinearProgress, CircularProgress, Checkbox, FormControlLabel, Accordion, AccordionSummary, AccordionDetails, Tabs, Tab, Tooltip, ToggleButton, ToggleButtonGroup, Avatar, Collapse, useMediaQuery } from "@mui/material";
 import { Search, CalendarMonth, School, Settings, Person, Login, Logout, Menu as MenuIcon, Close, Add, Check, DeleteOutlined, EditOutlined, Share, ContentCopy, ExpandMore, ChevronLeft, DarkMode, LightMode, Language, FilterList, RestartAlt, ViewList, ViewModule, Schedule, LocationOn, BookmarkBorder, Bookmark, InfoOutlined, UploadFile, LockOutlined, Visibility, VisibilityOff } from "@mui/icons-material";
 const DAYS = [1, 2, 3, 4, 5, 6, 7],
   PERIODS = Array.from({
     length: 14
   }, (_, i) => i + 1);
+import { parseImport } from "./reliability.js";
 import { categoryLabel, departmentLabel, tagLabel, roomLabel, titleLabel, teacherDetailLabel, courseName, programName, teacherName, noteLabel, summaryLabel, errorLabel } from "./localization.js";
-const semester = (s, zh) => s === "ALL" ? zh ? "全部學期" : "All semesters" : zh ? `${s?.slice(0, -1)} 學年 第 ${s?.slice(-1)} 學期` : `Year ${s?.slice(0, -1)} · Semester ${s?.slice(-1)}`;
+const semester = (s, zh) => {
+  const v = String(s ?? "");
+  return v === "ALL" ? (zh ? "全部學期" : "All semesters") : /^\d{3}[12]$/.test(v) ? (zh ? `${v.slice(0,-1)} 學年 第 ${v.slice(-1)} 學期` : `Year ${v.slice(0,-1)} · Semester ${v.slice(-1)}`) : v || "—";
+};
 function Choice({
   label,
   value,
@@ -145,6 +149,7 @@ function MaterialPlanner({
     setActiveTab,
     user,
     authReady,
+    authPending = false,
     sessionError,
     restoreSession,
     toast,
@@ -160,6 +165,11 @@ function MaterialPlanner({
     planningSemester,
     setPlanningSemester,
     schedule,
+    scheduleStatus = "ready",
+    scheduleError,
+    refreshSchedule,
+    completionError,
+    refreshCompletion,
     allSchedule,
     selectedCourse,
     setSelectedCourse,
@@ -203,6 +213,8 @@ function MaterialPlanner({
     slotLookup
   } = c;
   const isAdmin = user?.role === "admin";
+  const canEditSchedule = scheduleStatus === "ready" && !busy;
+  const canEditCourse = courseSource === "live" && !busy;
   const allowedTab = v => v === "admin" ? isAdmin : ["schedule", "progress"].includes(v) ? !!user : ["search", "auth"].includes(v);
   const activeTab = allowedTab(requestedTab) ? requestedTab : "search";
   const zh = lang === "zh",
@@ -219,6 +231,7 @@ function MaterialPlanner({
     [creating, setCreating] = useState(false),
     [saving, setSaving] = useState(false),
     [authError, setAuthError] = useState("");
+  const confirmLock = useRef(false);
   const names = zh ? ["", "週一", "週二", "週三", "週四", "週五", "週六", "週日"] : ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const title = {
     search: L("課程探索", "Explore courses"),
@@ -284,7 +297,7 @@ function MaterialPlanner({
   }}>
       <Chip size="small" variant="outlined" color={x.category?.includes("必修") ? "primary" : "default"} label={category(x.category)} />
       {x.programs?.map(p => <Chip size="small" variant="outlined" key={p.code} label={programName(p, zh)} />)}
-      {user && isCourseCompleted(x) && <Chip size="small" color="primary" label={L("已備註修過", "Self-reported")} />}
+      {user && courseSource === "live" && isCourseCompleted(x) && <Chip size="small" color="primary" label={L("已備註修過", "Self-reported")} />}
     </Stack>;
   const courseTitle = x => <Box>
       <Button sx={{
@@ -301,19 +314,19 @@ function MaterialPlanner({
         {x.code}
       </Typography>
     </Box>;
-  const actions = x => user ? <Stack direction="row" sx={{
+  const actions = x => user && courseSource === "live" ? <Stack direction="row" sx={{
     gap: 1,
     alignItems: "center"
   }}>
       <Tooltip title={reason(x)}>
         <span>
-          <Button size="small" variant={planned(x) ? "outlined" : "contained"} startIcon={planned(x) ? <Check /> : <Add />} disabled={busy || !planned(x) && !!reason(x)} onClick={() => planned(x) ? remove(x) : handleAddToSchedule(x.id)}>
+          <Button size="small" variant={planned(x) ? "outlined" : "contained"} startIcon={planned(x) ? <Check /> : <Add />} disabled={!canEditSchedule || !planned(x) && !!reason(x)} onClick={() => planned(x) ? remove(x) : handleAddToSchedule(x.id)}>
             {planned(x) ? L("已預排", "Planned") : reason(x) ? L("無法加入", "Unavailable") : L("加入預排", "Add to plan")}
           </Button>
         </span>
       </Tooltip>
       <Tooltip title={L("自行備註已修，非正式成績", "Self-reported, not a verified grade")}>
-        <IconButton size="small" color={isCourseCompleted(x) ? "primary" : "default"} aria-label={L(`切換已修備註 ${name(x)}`, `Toggle completion note for ${name(x)}`)} onClick={() => handleToggleCompleted(x)}>
+        <IconButton size="small" color={isCourseCompleted(x) ? "primary" : "default"} aria-label={L(`切換已修備註 ${name(x)}`, `Toggle completion note for ${name(x)}`)} disabled={!canEditCourse || !!completionError} onClick={() => handleToggleCompleted(x)}>
           {isCourseCompleted(x) ? <Bookmark /> : <BookmarkBorder />}
         </IconButton>
       </Tooltip>
@@ -343,6 +356,7 @@ function MaterialPlanner({
         {" "}{loadingCourses
           ? L("正在連線更新即時資料；免費後端可能需要約一分鐘啟動。你可以先搜尋、篩選及翻頁。", "Connecting to live data; the free backend may need about a minute to start. You can search, filter and browse now.")
           : courseError ? L("目前無法取得即時資料，可稍後重試。", "Live data is unavailable. Retry when the server is ready.") : ""}
+        {user && <Typography variant="caption" display="block">{L("登入後仍可先查閱；預排、已修備註與管理操作須等待即時資料。", "Read-only browsing is available; planning, completion notes and administration require live data.")}</Typography>}
         {courseError && <Typography variant="caption" display="block">{errorLabel(courseError, zh)}</Typography>}
       </Alert>}
       {!isPreview && loadingCourses && <Alert severity="info" sx={{ mt: 1, mb: 2 }}>
@@ -391,7 +405,7 @@ function MaterialPlanner({
               <Icon fontSize="small" />
             </ListItemIcon>
             <ListItemText primary={title[id]} />
-            {id === "schedule" && <Chip size="small" label={allSchedule.length} />}
+            {id === "schedule" && <Chip size="small" label={scheduleStatus === "ready" || allSchedule.length ? allSchedule.length : "—"} />}
           </ListItemButton>)}
         <Divider sx={{
         my: 1
@@ -568,7 +582,7 @@ function MaterialPlanner({
         alignItems: "baseline",
         gap: 1
       }}>
-          <Typography variant="h4">{scheduleStats.total}</Typography>
+          <Typography variant="h4">{scheduleStatus === "ready" || allSchedule.length ? scheduleStats.total : "—"}</Typography>
           <Typography color="text.secondary">/ 25 {L("學分", "cr")}</Typography>
         </Stack>
         <LinearProgress variant="determinate" value={Math.min(100, scheduleStats.total * 4)} />
@@ -596,7 +610,7 @@ function MaterialPlanner({
               {L("登入並開始規劃", "Sign in to plan")}
             </Button>
           </Stack> : schedule.length ? <List disablePadding>
-            {schedule.map(x => <ListItem key={x.id} disableGutters secondaryAction={<IconButton size="small" onClick={() => remove(x)} aria-label={L(`移除 ${name(x)}`, `Remove ${name(x)}`)}>
+            {schedule.map(x => <ListItem key={x.id} disableGutters secondaryAction={<IconButton size="small" disabled={!canEditSchedule} onClick={() => remove(x)} aria-label={L(`移除 ${name(x)}`, `Remove ${name(x)}`)}>
                     <Close fontSize="small" />
                   </IconButton>}>
                 <ListItemText primary={<Button sx={{
@@ -607,7 +621,7 @@ function MaterialPlanner({
                     </Button>} secondary={`${names[x.weekday]} ${x.periods} · ${x.credits} ${L("學分", "cr")}`} />
               </ListItem>)}
           </List> : <Typography color="text.secondary">
-            {L("尚未預排課程。從列表加入想學的課。", "Your plan is empty. Add a course from the list.")}
+            {scheduleStatus === "ready" ? L("尚未預排課程。從列表加入想學的課。", "Your plan is empty. Add a course from the list.") : L("課表尚未同步。", "Schedule not yet synchronized.")}
           </Typography>}
         <Typography variant="caption" color="text.secondary">
           {L("預排不會提交正式選課。點選課表空堂可反向找課。", "Plans do not submit official registration. Select empty slots to find courses.")}
@@ -616,22 +630,15 @@ function MaterialPlanner({
     </Surface>;
   const progressRows = [["all", L("總修課學分", "Total credits"), gradProgress.total, 128], ["genReq", L("通識必修", "General required"), gradProgress.genReq, 28], ["profReq", L("系所專業必修", "Major required"), gradProgress.profReq, 62], ["profElec", L("專業選修", "Major electives"), gradProgress.profElec, 19], ["genElec", L("一般與通識選修", "General electives"), gradProgress.genElec, 19], ["cross", L("跨系與跨域", "Interdisciplinary"), gradProgress.cross, 4], ["aiProg", L("人工智慧應用學程", "AI Application Program"), gradProgress.aiProg, 20], ["medProg", L("醫療資訊學程", "Medical Informatics Program"), gradProgress.medProg, 20]];
   const findSlot = (w, p) => {
-    filter("semester", planningSemester);
     handleEmptySlotClick(w, p);
     go("search");
   };
   const onAuth = async e => {
     e.preventDefault();
+    if (authPending || !authReady) return;
     setAuthError("");
-    setSaving(true);
-    try {
-      const r = await handleAuthSubmit({
-        preventDefault() {}
-      });
-      if (r?.error) setAuthError(r.error);
-    } finally {
-      setSaving(false);
-    }
+    const r = await handleAuthSubmit(e);
+    if (r?.error) setAuthError(r.error);
   };
   return <Box sx={{
     display: "flex",
@@ -738,6 +745,11 @@ function MaterialPlanner({
               </Box>
               {["schedule", "progress"].includes(activeTab) && scope}
             </Stack>
+            {!user && activeTab !== "auth" && !authReady && <Alert severity="info" action={<Button color="inherit" onClick={() => go("auth")}>{L("查看登入狀態", "Session status")}</Button>}>{L("正在驗證先前登入；可先瀏覽公開課程。", "Checking your saved session. Public courses remain available.")}</Alert>}
+            {!user && activeTab !== "auth" && sessionError && <Alert severity="warning" action={<Button color="inherit" onClick={() => go("auth")}>{L("前往帳號", "My account")}</Button>}>{errorLabel(sessionError,zh)}</Alert>}
+            {user && scheduleStatus === "loading" && <Alert severity="info">{L("正在同步個人課表；未同步前不會將空白視為沒有預排。", "Synchronizing your plan. An empty display does not mean an empty schedule.")}</Alert>}
+            {user && scheduleStatus === "error" && <Alert severity="warning" action={<Button color="inherit" disabled={busy} onClick={refreshSchedule}>{L("重試課表", "Retry schedule")}</Button>}>{L("未能更新個人課表；保留上次已知結果，暫停預排修改。", "Could not refresh your schedule; last known results are retained and editing is paused.")} {errorLabel(scheduleError,zh)}</Alert>}
+            {user && completionError && <Alert severity="warning" action={<Button disabled={busy} color="inherit" onClick={refreshCompletion}>{L("重新同步已修備註", "Refresh completion notes")}</Button>}>{errorLabel(completionError,zh)}</Alert>}
             {sharedView && <Surface title={L("分享的課表", "Shared schedule")} action={<IconButton onClick={() => setSharedView(null)} aria-label={L("關閉分享預覽", "Close shared preview")}>
                     <Close />
                   </IconButton>}>
@@ -762,7 +774,7 @@ function MaterialPlanner({
               borderBottom: 1,
               borderColor: "divider"
             }]}>
-                  {[[L("目前查詢課程", "Courses found"), courseSource === "none" ? "—" : courseResult.total], ...(user ? [[L("本學期預排學分", "Planned credits"), scheduleStats.total], [L("自行備註已修", "Self-reported credits"), gradProgress.completedTotal]] : [])].map(([label, value]) => <Box key={label}>
+                  {[[L("目前查詢課程", "Courses found"), courseSource === "none" ? "—" : courseResult.total], ...(user ? [[L("本學期預排學分", "Planned credits"), scheduleStatus === "ready" || allSchedule.length ? scheduleStats.total : "—"], [L("自行備註已修", "Self-reported credits"), gradProgress.completedTotal]] : [])].map(([label, value]) => <Box key={label}>
                       <Typography variant="body2" color="text.secondary">
                         {label}
                       </Typography>
@@ -907,7 +919,7 @@ function MaterialPlanner({
               gap: 5,
               flexWrap: "wrap"
             }}>
-                  {[[L("預排課程", "Courses"), schedule.length], [L("總學分", "Credits"), `${scheduleStats.total} / 25`], [L("必修／選修", "Required / elective"), `${scheduleStats.req} / ${scheduleStats.elec}`]].map(([label, value]) => <Box key={label}>
+                  {[[L("預排課程", "Courses"), scheduleStatus === "ready" || allSchedule.length ? schedule.length : "—"], [L("總學分", "Credits"), scheduleStatus === "ready" || allSchedule.length ? `${scheduleStats.total} / 25` : "— / 25"], [L("必修／選修", "Required / elective"), `${scheduleStats.req} / ${scheduleStats.elec}`]].map(([label, value]) => <Box key={label}>
                       <Typography color="text.secondary" variant="body2">
                         {label}
                       </Typography>
@@ -920,7 +932,7 @@ function MaterialPlanner({
                       <Button onClick={() => go("search")} startIcon={<Search />}>
                         {L("找課", "Find")}
                       </Button>
-                      <Button startIcon={<Share />} disabled={!user} onClick={() => setConfirm({
+                      <Button startIcon={<Share />} disabled={!user || !canEditSchedule} onClick={() => setConfirm({
                 title: L("建立課表分享連結？", "Create sharing link?"),
                 text: L("持有連結且能存取此網站的人可查看課程清單，不包含姓名與學號。", "People with access to this site and link can see courses, without student identity."),
                 action: handleShareSchedule
@@ -982,7 +994,7 @@ function MaterialPlanner({
                           {DAYS.map(d => <Tab key={d} value={d} label={names[d]} />)}
                         </Tabs>
                         <List>
-                          {schedule.filter(x => x.weekday === day).map(x => <ListItem key={x.id} secondaryAction={<IconButton aria-label={L(`移除 ${name(x)}`, `Remove ${name(x)}`)} onClick={() => remove(x)}>
+                          {schedule.filter(x => x.weekday === day).map(x => <ListItem key={x.id} secondaryAction={<IconButton aria-label={L(`移除 ${name(x)}`, `Remove ${name(x)}`)} disabled={!canEditSchedule} onClick={() => remove(x)}>
                                     <DeleteOutlined />
                                   </IconButton>}>
                                 <ListItemText primary={<Button onClick={() => setSelectedCourse(x)}>
@@ -1096,7 +1108,7 @@ function MaterialPlanner({
                   <Button variant="contained" onClick={() => go("auth")}>
                     {L("前往登入", "Sign in")}
                   </Button>
-                </EmptyState> : <Surface title={title.admin} action={<Button variant="contained" startIcon={<Add />} onClick={() => setCreating(true)}>
+                </EmptyState> : <Surface title={title.admin} action={<Button variant="contained" startIcon={<Add />} disabled={busy} onClick={() => setCreating(true)}>
                       {L("新增課程", "Create course")}
                     </Button>}>
                   <Tabs value={adminTab} onChange={(_, v) => setAdminTab(v)} sx={{
@@ -1123,12 +1135,12 @@ function MaterialPlanner({
                                 <TableCell>{x.semester}</TableCell>
                                 <TableCell>{instructor(x)}</TableCell>
                                 <TableCell>
-                                  <IconButton aria-label={L(`編輯 ${name(x)}`, `Edit ${name(x)}`)} onClick={() => setEditingCourse({
+                                  <IconButton aria-label={L(`編輯 ${name(x)}`, `Edit ${name(x)}`)} disabled={busy} onClick={() => setEditingCourse({
                           ...x
                         })}>
                                     <EditOutlined />
                                   </IconButton>
-                                  <IconButton color="error" aria-label={L(`刪除 ${name(x)}`, `Delete ${name(x)}`)} onClick={() => setConfirm({
+                                  <IconButton color="error" aria-label={L(`刪除 ${name(x)}`, `Delete ${name(x)}`)} disabled={busy} onClick={() => setConfirm({
                           title: L("永久刪除課程？", "Permanently delete course?"),
                           text: L(`「${name(x)}」及關聯預排會永久移除，無法復原。`, `This permanently deletes ${name(x)} and linked plans.`),
                           danger: true,
@@ -1147,22 +1159,20 @@ function MaterialPlanner({
                         {L("貼上JSON課程陣列。代碼、中文課名與教師為必填；重複代碼會略過。", "Paste a JSON array. Code, Chinese course name and instructor are required. Duplicate codes are skipped.")}
                       </Alert>
                       <TextField multiline rows={10} label={L("JSON匯入內容", "JSON import content")} value={importJson} onChange={e => setImportJson(e.target.value)} placeholder={L('[{"code":"DEMO01","name_zh":"示範課程","teacher_name":"示範教師"}]', '[{"code":"DEMO01","name_zh":"Example course","teacher_name":"Example instructor"}]')} />
-                      <Button variant="contained" startIcon={<UploadFile />} disabled={!importJson.trim()} sx={{
+                      <Button variant="contained" startIcon={<UploadFile />} disabled={busy || !importJson.trim()} sx={{
                 alignSelf: "start"
               }} onClick={() => {
                 try {
-                  const v = JSON.parse(importJson),
-                    list = Array.isArray(v) ? v : v.courses;
-                  if (!Array.isArray(list) || !list.length) throw Error();
+                  const list = parseImport(importJson);
                   setConfirm({
                     title: L(`匯入 ${list.length} 筆課程？`, `Import ${list.length} courses?`),
                     text: L("此操作會新增資料，請先核對內容。", "This adds catalog records. Review the data first."),
                     action: handleAdminImport
                   });
-                } catch {
+                } catch (err) {
                   setToast({
                     type: "error",
-                    message: L("請輸入有效且非空白的JSON陣列", "Enter a valid, non-empty JSON array")
+                    message: errorLabel(err.message,zh)
                   });
                 }
               }}>
@@ -1189,7 +1199,7 @@ function MaterialPlanner({
                       </Box>
                     </Stack>
                     <Typography>
-                      {user.role === "admin" ? L("管理者帳號", "Administrator") : L("學生帳號", "Student account")}
+                      {user.role === "admin" ? L("管理者帳號", "Administrator") : ["teacher","staff","faculty"].includes(user.role) ? L("教職員帳號", "Faculty / staff") : L("學生帳號", "Student account")}
                     </Typography>
                     <Stack direction="row" sx={{
                 gap: 1
@@ -1213,11 +1223,11 @@ function MaterialPlanner({
                         <Alert severity="info">
                           {L("此預覽沿用原系統帳號與資料；預排及已修備註變更會儲存回原系統。", "This preview uses the existing account and data. Plan and completion changes are saved to the original system.")}
                         </Alert>
-                        <TextField required label={L("帳號", "Username")} autoComplete="username" value={authForm.username} onChange={e => setAuthForm(p => ({
+                        <TextField disabled={authPending || !authReady} required label={L("帳號", "Username")} autoComplete="username" value={authForm.username} onChange={e => setAuthForm(p => ({
                     ...p,
                     username: e.target.value
                   }))} />
-                        <TextField required type={showPassword ? "text" : "password"} label={L("密碼", "Password")} autoComplete={authMode === "login" ? "current-password" : "new-password"} value={authForm.password} onChange={e => setAuthForm(p => ({
+                        <TextField disabled={authPending || !authReady} required type={showPassword ? "text" : "password"} label={L("密碼", "Password")} autoComplete={authMode === "login" ? "current-password" : "new-password"} value={authForm.password} onChange={e => setAuthForm(p => ({
                     ...p,
                     password: e.target.value
                   }))} slotProps={{
@@ -1231,27 +1241,27 @@ function MaterialPlanner({
                     }
                   }} />
                         {authMode === "register" && <>
-                            <TextField required label={L("姓名", "Name")} value={authForm.name} onChange={e => setAuthForm(p => ({
+                            <TextField disabled={authPending || !authReady} required label={L("姓名", "Name")} value={authForm.name} onChange={e => setAuthForm(p => ({
                       ...p,
                       name: e.target.value
                     }))} />
-                            <Choice label={L("系所", "Department")} value={authForm.department} options={meta.departments.map(d => [d, department(d)])} onChange={v => setAuthForm(p => ({
+                            <Choice disabled={authPending || !authReady} label={L("系所", "Department")} value={authForm.department} options={meta.departments.map(d => [d, department(d)])} onChange={v => setAuthForm(p => ({
                       ...p,
                       department: v
                     }))} />
-                            <Choice label={L("年級", "Grade")} value={authForm.grade} options={[1, 2, 3, 4].map(g => [g, String(g)])} onChange={v => setAuthForm(p => ({
+                            <Choice disabled={authPending || !authReady} label={L("年級", "Grade")} value={authForm.grade} options={[1, 2, 3, 4].map(g => [g, String(g)])} onChange={v => setAuthForm(p => ({
                       ...p,
                       grade: v
                     }))} />
                           </>}
                         {!authReady && <Alert severity="info">{L("正在驗證先前的登入，後端啟動可能需要一點時間。", "Checking your saved session; the backend may be starting.")}</Alert>}
-                        {sessionError && <Alert severity="warning" action={<Button color="inherit" disabled={saving || !authReady} onClick={restoreSession}>{L("重試", "Retry")}</Button>}>{errorLabel(sessionError, zh)}</Alert>}
+                        {sessionError && <Alert severity="warning" action={<Button color="inherit" disabled={authPending || !authReady} onClick={restoreSession}>{L("重試", "Retry")}</Button>}>{errorLabel(sessionError, zh)}</Alert>}
                         {authError && <Alert severity="error">{errorLabel(authError, zh)}</Alert>}
-                        {saving && <Alert severity="info">{L("正在與後端連線，請稍候；請勿重複提交。", "Connecting to the backend. Please wait and do not submit again.")}</Alert>}
-                        <Button variant="contained" type="submit" disabled={saving}>
-                          {saving ? <CircularProgress size={22} aria-label={L("處理中", "Processing")} /> : authMode === "login" ? L("登入", "Sign in") : L("註冊並登入", "Register and sign in")}
+                        {authPending && <Alert severity="info">{L("正在與後端連線，請稍候；請勿重複提交。", "Connecting to the backend. Please wait and do not submit again.")}</Alert>}
+                        <Button variant="contained" type="submit" disabled={authPending || !authReady}>
+                          {authPending ? <CircularProgress size={22} aria-label={L("處理中", "Processing")} /> : authMode === "login" ? L("登入", "Sign in") : L("註冊並登入", "Register and sign in")}
                         </Button>
-                        <Button onClick={() => {
+                        <Button disabled={authPending || !authReady} onClick={() => {
                     setAuthMode(authMode === "login" ? "register" : "login");
                     setAuthForm(p => ({
                       ...p,
@@ -1261,7 +1271,8 @@ function MaterialPlanner({
                   }}>
                           {authMode === "login" ? L("還沒有帳號？註冊學生帳號", "New here? Create an account") : L("已有帳號？返回登入", "Already registered? Sign in")}
                         </Button>
-                        <Button color="inherit" onClick={() => go("search")}>
+                        {(!authReady || authPending || sessionError) && <Button color="inherit" onClick={() => { handleLogout(); setAuthError(""); go("auth"); }}>{L("取消等待／使用其他帳號", "Cancel waiting / use another account")}</Button>}
+                        <Button color="inherit" onClick={() => { if (!authReady || authPending || sessionError) handleLogout(); go("search"); }}>
                           {L("先以訪客探索", "Explore as a guest")}
                         </Button>
                       </Stack>
@@ -1398,21 +1409,24 @@ function MaterialPlanner({
           </Button>
         </DialogActions>
       </Dialog>
-      <Dialog open={!!user && !!confirm} onClose={() => !saving && setConfirm(null)}>
+      <Dialog open={!!user && !!confirm} onClose={() => !saving && !busy && setConfirm(null)}>
         <DialogTitle>{confirm?.title}</DialogTitle>
         <DialogContent>
           <Typography>{confirm?.text}</Typography>
         </DialogContent>
         <DialogActions>
-          <Button disabled={saving} onClick={() => setConfirm(null)}>
+          <Button disabled={saving || busy} onClick={() => setConfirm(null)}>
             {L("取消", "Cancel")}
           </Button>
-          <Button disabled={saving} color={confirm?.danger ? "error" : "primary"} onClick={async () => {
+          <Button disabled={saving || busy} color={confirm?.danger ? "error" : "primary"} onClick={async () => {
+          if (confirmLock.current || !confirm) return;
+          confirmLock.current = true;
           setSaving(true);
           try {
-            await confirm.action();
-            setConfirm(null);
+            const success = await confirm.action();
+            if (success !== false) setConfirm(null);
           } finally {
+            confirmLock.current = false;
             setSaving(false);
           }
         }}>
@@ -1421,6 +1435,7 @@ function MaterialPlanner({
         </DialogActions>
       </Dialog>
       <Dialog open={isAdmin && (creating || !!editingCourse)} onClose={() => {
+      if (busy) return;
       setCreating(false);
       setEditingCourse(null);
     }} maxWidth="md" fullWidth>
@@ -1428,7 +1443,7 @@ function MaterialPlanner({
           {editingCourse ? L("編輯課程", "Edit course") : L("新增課程", "Create course")}
         </DialogTitle>
         <DialogContent dividers>
-          <MaterialCourseForm value={editingCourse || newCourse} onChange={editingCourse ? setEditingCourse : setNewCourse} meta={meta} zh={zh} editing={!!editingCourse} onCancel={() => {
+          <MaterialCourseForm value={editingCourse || newCourse} onChange={editingCourse ? setEditingCourse : setNewCourse} meta={meta} zh={zh} editing={!!editingCourse} busy={busy} onCancel={() => {
           setCreating(false);
           setEditingCourse(null);
         }} onFinish={async () => {
@@ -1456,18 +1471,23 @@ function MaterialCourseForm({
   meta,
   zh,
   editing,
+  busy,
   onCancel,
   onFinish
 }) {
   const L = (a, b) => zh ? a : b,
     [saving, setSaving] = useState(false);
+  const submitLock = useRef(false);
   const fields = [...(!editing ? [["code", L("課程代碼", "Code"), "text"], ["semester", L("學期", "Semester"), "text"], ["department", L("系所", "Department"), "department"]] : []), ["name_zh", L("中文課名", "Chinese name"), "text"], ["name_en", L("英文課名", "English name"), "text"], ["teacher_name", L("授課教師", "Instructor"), "text"], ["credits", L("學分", "Credits"), "number"], ["category", L("課別", "Category"), "category"], ["weekday", L("星期", "Weekday"), "weekday"], ["periods", L("節次，例如5,6,7", "Periods, e.g. 5,6,7"), "text"], ["room", L("教室", "Room"), "text"], ["min_grade", L("最低修課年級", "Minimum grade"), "number"], ...(editing ? [["restriction_note_zh", L("中文修課限制", "Restriction (Chinese)"), "text"]] : [])];
   return <Box component="form" onSubmit={async e => {
     e.preventDefault();
+    if (submitLock.current || busy) return;
+    submitLock.current = true;
     setSaving(true);
     try {
       await onFinish();
     } finally {
+      submitLock.current = false;
       setSaving(false);
     }
   }}>
@@ -1504,8 +1524,8 @@ function MaterialCourseForm({
     }, {
       mt: 3
     }]}>
-        <Button onClick={onCancel}>{L("取消", "Cancel")}</Button>
-        <Button variant="contained" type="submit" disabled={saving}>
+        <Button disabled={saving || busy} onClick={onCancel}>{L("取消", "Cancel")}</Button>
+        <Button variant="contained" type="submit" disabled={saving || busy}>
           {saving ? <CircularProgress size={20} /> : L("儲存", "Save")}
         </Button>
       </Stack>

@@ -3,7 +3,8 @@ import { apiRequest, getStoredToken, setStoredToken } from "./api.js";
 const MaterialWorkspace = lazy(() => import("./MaterialWorkspace.jsx"));
 import { MESSAGES } from "./i18n.js";
 import { courseName } from "./localization.js";
-import { buildCourseQuery, queryPublicCatalog, isPublicCatalog, validateCoursePage, validateMeta, visibleCoursePage, createPublicCache } from "./catalog.js";
+import { buildCourseQuery, queryPublicCatalog, isPublicCatalog, validateCoursePage, validateMeta, visibleCoursePage, createPublicCache, hasAdvancedFilters } from "./catalog.js";
+import { createSessionGate, normalizeAccount, normalizeSchedule, normalizeCompletion, validateAdminCourse, parseImport } from "./reliability.js";
 import catalogUrl from "./generated/public-catalog.json?url";
 
 const INITIAL_META = { semesters: ["1151", "1142"], departments: [], categories: [], programs: [] };
@@ -134,6 +135,16 @@ export default function App() {
   const metaLoaded = useRef(false);
   const [sessionError, setSessionError] = useState("");
   const authSerial = useRef(0);
+  const authController = useRef(null);
+  const authPendingRef = useRef(false);
+  const [authPending, setAuthPending] = useState(false);
+  const sessionGate = useRef(null);
+  if (!sessionGate.current) sessionGate.current = createSessionGate(getStoredToken);
+  const session = sessionGate.current.current;
+  const scheduleSerial = useRef(0);
+  const [scheduleStatus, setScheduleStatus] = useState("idle");
+  const [scheduleError, setScheduleError] = useState("");
+  const [completionError, setCompletionError] = useState("");
 
   // Filters
   const [filters, setFilters] = useState({
@@ -154,16 +165,17 @@ export default function App() {
   // Courses & Schedule
   const [courseRequest, setCourseRequest] = useState(null);
   const courseQuery = useMemo(() => buildCourseQuery(filters, !!user), [filters, user]);
-  const courseScope = user ? `account:${user.id ?? user.username}` : "guest";
+  const courseScope = user ? `account:${user.id ?? user.username}:${authSerial.current}` : "guest";
   const courseKey = `${courseScope}?${courseQuery}`;
   const latestQuery = useRef(null);
   latestQuery.current = { key: courseKey, query: courseQuery, authenticated: !!user };
   const publicCache = useRef(null);
   if (!publicCache.current) publicCache.current = createPublicCache();
-  const previewPage = useMemo(() => !user && publicCatalog ? queryPublicCatalog(publicCatalog, filters) : null, [user, publicCatalog, filters]);
+  const allowPublicPreview = !!user && !hasAdvancedFilters(filters);
+  const previewPage = useMemo(() => (!user || allowPublicPreview) && publicCatalog ? queryPublicCatalog(publicCatalog, filters) : null, [user, allowPublicPreview, publicCatalog, filters]);
   const visiblePage = visibleCoursePage({
     key: courseKey, request: courseRequest, authenticated: !!user,
-    cached: user ? null : publicCache.current.get(courseQuery), preview: previewPage
+    cached: user ? null : publicCache.current.get(courseQuery), preview: previewPage, allowPublicPreview
   });
   const courseResult = visiblePage.data;
   const courseSource = visiblePage.source;
@@ -181,24 +193,8 @@ export default function App() {
   const debounceTimer = useRef(null);
   const toastTimer = useRef(null);
   const [busy, setBusy] = useState(false);
-  const [completedCourses, setCompletedCourses] = useState(() => {
-    try {
-      const saved = localStorage.getItem("ntunhs_completed_courses");
-      const parsed = saved ? JSON.parse(saved) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
-  const [completedCourseDetails, setCompletedCourseDetails] = useState(() => {
-    try {
-      const saved = localStorage.getItem("ntunhs_completed_course_details");
-      const parsed = saved ? JSON.parse(saved) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
+  const [completedCourses, setCompletedCourses] = useState([]);
+  const [completedCourseDetails, setCompletedCourseDetails] = useState([]);
 
   // Modals
   const [selectedCourse, setSelectedCourse] = useState(null);
@@ -258,8 +254,8 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const shareToken = params.get("share");
     if (shareToken) {
-      apiRequest(`/api/schedule/shared/${encodeURIComponent(shareToken)}`)
-        .then((data) => setSharedView(data))
+      apiRequest(`/api/schedule/shared/${encodeURIComponent(shareToken)}`, { anonymous: true })
+        .then((data) => setSharedView({ ...data, items: normalizeSchedule(data) }))
         .catch((err) => showToast(err.message, "error"));
     }
   }, []);
@@ -279,26 +275,90 @@ export default function App() {
     return metaRequest.current;
   };
 
+  // Invalidate all account-scoped work synchronously, before updating React.
+  const resetAccountState = (token = "") => {
+    sessionGate.current.activate(token);
+    scheduleSerial.current += 1;
+    requestSerial.current += 1;
+    activeCourseRequest.current?.abort();
+    setCourseRequest(null);
+    setUser(null);
+    setBusy(false);
+    setSchedule([]);
+    setScheduleStatus("idle");
+    setScheduleError("");
+    setCompletionError("");
+    setCompletedCourses([]);
+    setCompletedCourseDetails([]);
+    setSelectedCourse(null);
+    setSelectedTeacher(null);
+    setShareUrl("");
+    setEditingCourse(null);
+    setImportJson("");
+    setNewCourse({code:"",semester:"1151",department:"資訊管理系 (22140)",name_zh:"",name_en:"",credits:2,category:"專業選修(系所)",teacher_name:"",weekday:1,periods:"3,4",room:"F601",min_grade:1});
+    setIncludePlannedInGrad(false);
+    setShowGradSettings(false);
+    setExpandedBars({});
+    setGradAssume({extraProfElective: 0, extraGenElective: 0, extraCrossDept: 0});
+    setPlanningSemester("1151");
+    setShowPassword(false);
+    setAuthForm(p => ({ ...p, password: "" }));
+  };
+
+  const acceptAccount = (token, account) => {
+    resetAccountState(token);
+    setUser(account);
+    setCompletedCourses(account.completed_courses);
+    setCompletedCourseDetails(account.completed_course_details);
+    setSessionError("");
+  };
+
+  const clearAuthAttempt = () => {
+    authSerial.current += 1;
+    authController.current?.abort();
+    authController.current = null;
+    authPendingRef.current = false;
+    setAuthPending(false);
+    setAuthReady(true);
+  };
+
+  const expireSession = (expectedSession) => {
+    if (!sessionGate.current.valid(expectedSession)) return;
+    clearAuthAttempt();
+    setStoredToken("");
+    resetAccountState();
+    handleResetFilters();
+    setSessionError("Session expired; sign in again");
+    setActiveTab("auth");
+    window.location.hash = "/auth";
+  };
+
   const restoreSession = async () => {
+    if (authPendingRef.current) return;
     const serial = ++authSerial.current;
+    authController.current?.abort();
     const token = getStoredToken();
     setSessionError("");
     if (!token) { setAuthReady(true); return; }
+    const controller = new AbortController();
+    authController.current = controller;
     setAuthReady(false);
     try {
-      const data = await apiRequest("/api/auth/me", { timeoutMs: 90000 });
+      const data = await apiRequest("/api/auth/me", { timeoutMs: 105000, signal: controller.signal });
       if (serial !== authSerial.current || token !== getStoredToken()) return;
-      if (!data?.user) throw new Error("Invalid API response");
-      setSelectedCourse(null);
-      setSelectedTeacher(null);
-      setUser(data.user);
+      acceptAccount(token, normalizeAccount(data?.user));
     } catch (err) {
       if (serial !== authSerial.current || token !== getStoredToken()) return;
-      // Network/cold-start failures must not silently erase a valid credential.
-      if (err.status === 401 || err.status === 403) setStoredToken("");
-      else setSessionError("Unable to verify saved session");
+      if ([401, 403, 404].includes(err.status)) {
+        setStoredToken("");
+        resetAccountState();
+        setSessionError("Session expired; sign in again");
+      } else setSessionError("Unable to verify saved session");
     } finally {
-      if (serial === authSerial.current) setAuthReady(true);
+      if (serial === authSerial.current) {
+        authController.current = null;
+        setAuthReady(true);
+      }
     }
   };
 
@@ -306,50 +366,77 @@ export default function App() {
     refreshPublicCatalog();
     refreshMeta();
     restoreSession();
-    return () => { authSerial.current += 1; };
+    const onStorage = event => {
+      if (event.key !== "ntunhs_auth_token" && event.key !== null) return;
+      clearAuthAttempt();
+      resetAccountState();
+      handleResetFilters();
+      setActiveTab("search");
+      window.location.hash = "/search";
+      void restoreSession();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      authSerial.current += 1;
+      authController.current?.abort();
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
-  // Load user's schedule when logged in
   const refreshSchedule = async () => {
-    if (!user || !getStoredToken()) {
-      setSchedule([]);
-      return;
-    }
+    if (!user || !sessionGate.current.valid(session)) return false;
+    const serial = ++scheduleSerial.current;
+    const isCurrent = () => sessionGate.current.valid(session) && serial === scheduleSerial.current;
+    setScheduleStatus("loading");
+    setScheduleError("");
     try {
-      const token = getStoredToken();
-      const data = await apiRequest("/api/schedule");
-      if (token === getStoredToken()) setSchedule(data.items || []);
-    } catch {
-      setSchedule([]);
+      const data = await apiRequest("/api/schedule", { timeoutMs: 120000 });
+      if (!isCurrent()) return false;
+      setSchedule(normalizeSchedule(data));
+      setScheduleStatus("ready");
+      return true;
+    } catch (err) {
+      if (!isCurrent()) return false;
+      if (err.status === 401) expireSession(session);
+      else { setScheduleStatus("error"); setScheduleError(err.message || "Request failed"); }
+      return false;
     }
   };
 
   useEffect(() => {
-    refreshSchedule();
-    if (!user) {
-      try {
-        setCompletedCourses(
-          JSON.parse(localStorage.getItem("ntunhs_completed_courses") || "[]"),
-        );
-        setCompletedCourseDetails(
-          JSON.parse(
-            localStorage.getItem("ntunhs_completed_course_details") || "[]",
-          ),
-        );
-      } catch {
-        setCompletedCourses([]);
-        setCompletedCourseDetails([]);
-      }
-    }
-    if (user && Array.isArray(user.completed_courses)) {
-      setCompletedCourses(user.completed_courses);
-      setCompletedCourseDetails(
-        Array.isArray(user.completed_course_details)
-          ? user.completed_course_details
-          : [],
-      );
-    }
+    if (user) void refreshSchedule();
   }, [user]);
+
+  // Every private mutation is single-flight and scoped to the account that initiated it.
+  const runWrite = async (action, { admin = false, needsSchedule = false } = {}) => {
+    if (!user || !sessionGate.current.valid(session)) return false;
+    if (admin && user.role !== "admin") return false;
+    if (needsSchedule && scheduleStatus !== "ready") {
+      showToast("Schedule not ready", "error");
+      return false;
+    }
+    const lease = sessionGate.current.acquire(session);
+    if (!lease) return false;
+    setBusy(true);
+    try {
+      return await action(lease.valid);
+    } catch (err) {
+      if (lease.valid()) {
+        if (err.status === 401) expireSession(session);
+        else {
+          if (needsSchedule && (!err.status || err.status >= 500)) {
+            setScheduleStatus("error");
+            setScheduleError("Write result uncertain; refresh before retrying");
+          }
+          showToast(err.message || "Request failed", "error");
+        }
+      }
+      return false;
+    } finally {
+      if (lease.valid()) setBusy(false);
+      lease.release();
+    }
+  };
 
   // Abort superseded reads and ignore responses from outdated filters/sessions.
   const fetchCourses = async () => {
@@ -362,7 +449,7 @@ export default function App() {
     activeCourseRequest.current = controller;
     setCourseRequest({ key, status: "loading" });
     if (!metaLoaded.current) refreshMeta();
-    if (!authenticated) refreshPublicCatalog();
+    refreshPublicCatalog();
     const isCurrent = () => serial === requestSerial.current &&
       latestQuery.current.key === key && !controller.signal.aborted &&
       (!authenticated || token === getStoredToken());
@@ -371,7 +458,7 @@ export default function App() {
       const data = validateCoursePage(await apiRequest(`/api/courses?${query}`, {
         anonymous: !authenticated,
         signal: controller.signal,
-        timeoutMs: 90000
+        timeoutMs: authenticated ? 120000 : 105000
       }));
       if (!isCurrent()) return;
       if (!authenticated) publicCache.current.set(query, data);
@@ -382,7 +469,10 @@ export default function App() {
       }
       if (!metaLoaded.current) refreshMeta();
     } catch (err) {
-      if (isCurrent()) setCourseRequest({ key, status: "error", error: err?.message || "Request failed" });
+      if (isCurrent()) {
+        if (authenticated && err.status === 401 && sessionGate.current.valid(session)) expireSession(session);
+        else setCourseRequest({ key, status: "error", error: err?.message || "Request failed" });
+      }
     }
   };
 
@@ -409,10 +499,17 @@ export default function App() {
   const handleEmptySlotClick = (weekday, period) => {
     setFilters((prev) => ({
       ...prev,
+      semester: planningSemester,
       department: "ALL",
+      category: "ALL",
+      grade: "",
+      tag: "ALL",
+      program: "ALL",
+      keyword: "",
       weekday: String(weekday),
       periods: [period],
       matchMode: "flexible",
+      hideConflicts: true,
       page: 1,
     }));
     setActiveTab("search");
@@ -441,136 +538,87 @@ export default function App() {
   };
 
   const handleAddToSchedule = async (courseId) => {
-    if (!user) {
-      showToast(t.loginPrompt, "error");
-      setActiveTab("auth");
-      window.location.hash = "/auth";
-      return;
-    }
-    if (busy) return;
-    const addingCourse = courseResult.items.find((c) => c.id === courseId);
+    if (!user) { showToast(t.loginPrompt, "error"); setActiveTab("auth"); window.location.hash = "/auth"; return false; }
+    const addingCourse = courseResult.items.find(c => c.id === courseId);
     if (courseSource !== "live" || !addingCourse || addingCourse.previewOnly) {
-      showToast(lang === "zh" ? "請等待即時課程資料更新後再操作。" : "Wait for live course data before making changes.", "error");
-      return;
+      showToast("Wait for live course data before making changes.", "error");
+      return false;
     }
-    setBusy(true);
-    if (
-      addingCourse &&
-      allSchedule
-        .filter((c) => c.semester === addingCourse.semester)
-        .reduce((sum, c) => sum + Number(c.credits), 0) +
-        Number(addingCourse.credits) >
-        25
-    ) {
-      showToast(
-        lang === "zh"
-          ? "這門課會使該學期預排超過25學分，請先調整課表。"
-          : "This course would exceed the 25-credit semester limit.",
-        "error",
-      );
-      setBusy(false);
-      return;
-    }
-    try {
-      await apiRequest("/api/schedule", {
-        method: "POST",
-        body: JSON.stringify({ courseId }),
-      });
-      if (addingCourse) setPlanningSemester(String(addingCourse.semester));
-      await refreshSchedule();
+    return runWrite(async current => {
+      if (allSchedule.some(c => c.id === courseId)) return true;
+      if (allSchedule.filter(c => c.semester === addingCourse.semester).reduce((sum,c)=>sum+Number(c.credits),0)+Number(addingCourse.credits)>25) {
+        showToast(lang === "zh" ? "這門課會使該學期預排超過25學分，請先調整課表。" : "This course would exceed the 25-credit semester limit.", "error");
+        return false;
+      }
+      await apiRequest("/api/schedule", { method: "POST", body: JSON.stringify({courseId}) });
+      if (!current()) return false;
+      setPlanningSemester(String(addingCourse.semester));
+      const refreshed = await refreshSchedule();
+      if (!current()) return false;
       fetchCourses();
-      showToast(
-        lang === "zh" ? "已加入預排課表" : "Added to planned schedule",
-        "success",
-      );
-    } catch (err) {
-      showToast(err.message, "error");
-    } finally {
-      setBusy(false);
-    }
+      showToast(refreshed ? (lang === "zh" ? "已加入預排課表" : "Added to planned schedule") : "Saved; schedule refresh failed", refreshed ? "success" : "info");
+      return true;
+    }, {needsSchedule:true});
   };
+  const handleRemoveFromSchedule = async courseId => runWrite(async current => {
+    if (!allSchedule.some(c => c.id === courseId)) return false;
+    await apiRequest(`/api/schedule/${courseId}`, {method:"DELETE"});
+    if (!current()) return false;
+    const refreshed = await refreshSchedule();
+    if (!current()) return false;
+    fetchCourses();
+    showToast(refreshed ? (lang === "zh" ? "已從預排課表移除" : "Removed from schedule") : "Saved; schedule refresh failed", refreshed ? "success" : "info");
+    return true;
+  }, {needsSchedule:true});
 
-  const handleRemoveFromSchedule = async (courseId) => {
-    try {
-      await apiRequest(`/api/schedule/${courseId}`, { method: "DELETE" });
-      await refreshSchedule();
-      fetchCourses();
-      showToast(lang === "zh" ? "已從預排課表移除" : "Removed from schedule");
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  };
+  const handleShareSchedule = async () => runWrite(async current => {
+    const data = await apiRequest("/api/schedule/share", {method:"POST", body:JSON.stringify({semester:planningSemester})});
+    if (!current()) return false;
+    if (typeof data?.token !== "string" || !data.token) throw new Error("Invalid API response");
+    setShareUrl(`${window.location.origin}${import.meta.env.BASE_URL}?share=${encodeURIComponent(data.token)}`);
+    return true;
+  }, {needsSchedule:true});
 
-  const handleShareSchedule = async () => {
-    if (!user) {
-      showToast(t.loginPrompt, "error");
-      return;
-    }
-    try {
-      const data = await apiRequest("/api/schedule/share", {
-        method: "POST",
-        body: JSON.stringify({ semester: planningSemester }),
-      });
-      const url = `${window.location.origin}${import.meta.env.BASE_URL}?share=${data.token}`;
-      setShareUrl(url);
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  };
-
-  const handleAuthSubmit = async (e) => {
+  const handleAuthSubmit = async e => {
     e.preventDefault();
+    if (authPendingRef.current || !authReady || user) return {ok:false};
+    const form = {...authForm, username:authForm.username.trim(), name:authForm.name.trim()};
+    if (!form.username || !form.password) return {ok:false,error:"Username and password are required"};
+    if (authMode === "register" && (form.username.length<3 || form.password.length<8 || !form.name || !form.department))
+      return {ok:false,error:"Check registration fields"};
+    authPendingRef.current = true;
+    setAuthPending(true);
     const serial = ++authSerial.current;
     setSessionError("");
-    setAuthReady(true);
     try {
-      const endpoint =
-        authMode === "login" ? "/api/auth/login" : "/api/auth/register";
-      const data = await apiRequest(endpoint, {
-        method: "POST",
-        anonymous: true,
-        body: JSON.stringify(authForm),
+      const data = await apiRequest(authMode === "login" ? "/api/auth/login" : "/api/auth/register", {
+        method:"POST", anonymous:true, body:JSON.stringify(form), timeoutMs:120000
       });
-      if (serial !== authSerial.current) return { ok: false, error: "Session changed; sign in again" };
-      if (!data?.token || !data?.user) throw new Error("Invalid API response");
+      if (serial !== authSerial.current) return {ok:false};
+      if (typeof data?.token !== "string" || !data.token.trim()) throw new Error("Invalid account response");
+      const account = normalizeAccount(data.user);
       setStoredToken(data.token);
-      requestSerial.current += 1;
-      activeCourseRequest.current?.abort();
-      setCourseRequest(null);
-      setSelectedCourse(null);
-      setSelectedTeacher(null);
-      setUser(data.user);
-      setAuthForm((p) => ({ ...p, password: "" }));
+      acceptAccount(data.token, account);
       setActiveTab("search");
       window.location.hash = "/search";
-      showToast(
-        lang === "zh"
-          ? `歡迎，${data.user.name}`
-          : `Welcome, ${data.user.name}`,
-        "success",
-      );
-      return { ok: true };
+      showToast(lang === "zh" ? `歡迎，${account.name}` : `Welcome, ${account.name}`, "success");
+      return {ok:true};
     } catch (err) {
-      return { ok: false, error: err.message };
+      if (serial !== authSerial.current) return {ok:false};
+      return {ok:false,error:err.message || "Request failed"};
+    } finally {
+      if (serial === authSerial.current) {
+        authPendingRef.current = false;
+        setAuthPending(false);
+      }
     }
   };
 
   const handleLogout = () => {
-    authSerial.current += 1;
-    requestSerial.current += 1;
-    activeCourseRequest.current?.abort();
-    setCourseRequest(null);
-    setSessionError("");
-    setAuthReady(true);
+    clearAuthAttempt();
     setStoredToken("");
-    setUser(null);
-    setSchedule([]);
-    setSelectedCourse(null);
-    setSelectedTeacher(null);
-    setShareUrl("");
-    setEditingCourse(null);
-    setIncludePlannedInGrad(false);
-    setShowGradSettings(false);
+    resetAccountState();
+    setSessionError("");
     handleResetFilters();
     setActiveTab("search");
     window.location.hash = "/search";
@@ -583,71 +631,55 @@ export default function App() {
     refreshMeta();
   };
 
-  const handleAdminCreate = async (e) => {
-    if (user?.role !== "admin") { showToast(lang === "zh" ? "需要管理員權限" : "Administrator access required", "error"); return false; }
+  const handleAdminCreate = async e => {
     e.preventDefault();
-    try {
-      await apiRequest("/api/courses", {
-        method: "POST",
-        body: JSON.stringify(newCourse),
-      });
+    return runWrite(async current => {
+      validateAdminCourse(newCourse);
+      await apiRequest("/api/courses", {method:"POST", body:JSON.stringify(newCourse)});
+      if (!current()) return false;
       showToast(lang === "zh" ? "新增課程成功" : "Course created", "success");
       invalidatePublicCatalogCache();
       fetchCourses();
+      setNewCourse(p => ({...p,code:"",name_zh:"",name_en:"",teacher_name:""}));
       return true;
-    } catch (err) {
-      showToast(err.message, "error");
-      return false;
-    }
+    }, {admin:true});
   };
-
-  const handleAdminDelete = async (id) => {
-    if (user?.role !== "admin") { showToast(lang === "zh" ? "需要管理員權限" : "Administrator access required", "error"); return false; }
-    try {
-      await apiRequest(`/api/courses/${id}`, { method: "DELETE" });
-      showToast(lang === "zh" ? "已刪除課程" : "Course deleted");
-      invalidatePublicCatalogCache();
-      fetchCourses();
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  };
-
-  const handleAdminUpdate = async (e) => {
-    if (user?.role !== "admin") { showToast(lang === "zh" ? "需要管理員權限" : "Administrator access required", "error"); return false; }
+  const handleAdminDelete = async id => runWrite(async current => {
+    await apiRequest(`/api/courses/${id}`, {method:"DELETE"});
+    if (!current()) return false;
+    showToast(lang === "zh" ? "已刪除課程" : "Course deleted", "success");
+    invalidatePublicCatalogCache();
+    fetchCourses();
+    await refreshSchedule();
+    return current();
+  }, {admin:true});
+  const handleAdminUpdate = async e => {
     e.preventDefault();
-    if (!editingCourse) return;
-    try {
-      await apiRequest(`/api/courses/${editingCourse.id}`, {
-        method: "PUT",
-        body: JSON.stringify(editingCourse),
-      });
+    if (!editingCourse) return false;
+    return runWrite(async current => {
+      validateAdminCourse(editingCourse);
+      await apiRequest(`/api/courses/${editingCourse.id}`, {method:"PUT",body:JSON.stringify(editingCourse)});
+      if (!current()) return false;
       showToast(lang === "zh" ? "更新課程成功" : "Course updated", "success");
       invalidatePublicCatalogCache();
       setEditingCourse(null);
       fetchCourses();
-    } catch (err) {
-      showToast(err.message, "error");
-    }
+      await refreshSchedule();
+      return current();
+    }, {admin:true});
   };
-
-  const handleAdminImport = async () => {
-    if (user?.role !== "admin") { showToast(lang === "zh" ? "需要管理員權限" : "Administrator access required", "error"); return false; }
-    try {
-      const parsed = JSON.parse(importJson);
-      const courses = Array.isArray(parsed) ? parsed : parsed.courses;
-      const res = await apiRequest("/api/courses/import", {
-        method: "POST",
-        body: JSON.stringify({ courses }),
-      });
-      showToast(lang === "zh" ? `匯入完成：成功 ${res.inserted} 筆` : `Import complete: ${res.inserted} courses added`, "success");
-      invalidatePublicCatalogCache();
-      setImportJson("");
-      fetchCourses();
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  };
+  const handleAdminImport = async () => runWrite(async current => {
+    const courses = parseImport(importJson);
+    const res = await apiRequest("/api/courses/import",{method:"POST",body:JSON.stringify({courses})});
+    if (!current()) return false;
+    const inserted = Number(res?.inserted);
+    if (!Number.isInteger(inserted) || inserted < 0 || inserted > courses.length) throw new Error("Invalid API response");
+    showToast(lang === "zh" ? `匯入完成：成功 ${inserted} 筆；未新增 ${courses.length-inserted} 筆` : `Import complete: ${inserted} added; ${courses.length-inserted} not added`, "success");
+    invalidatePublicCatalogCache();
+    setImportJson("");
+    fetchCourses();
+    return true;
+  }, {admin:true});
 
   const scheduledIds = useMemo(
     () => new Set(schedule.map((c) => c.id)),
@@ -670,8 +702,21 @@ export default function App() {
     );
   };
 
+  const refreshCompletion = async () => runWrite(async current => {
+    const data = await apiRequest("/api/auth/me");
+    if (!current()) return false;
+    const account = normalizeAccount(data?.user);
+    if (account.username !== user.username) throw new Error("Invalid account response");
+    setCompletedCourses(account.completed_courses);
+    setCompletedCourseDetails(account.completed_course_details);
+    setCompletionError("");
+    fetchCourses();
+    return true;
+  });
+
   const handleToggleCompleted = async (course) => {
     if (!user || !getStoredToken()) { showToast(t.loginPrompt, "error"); return; }
+    if (completionError) { showToast("Refresh completion notes before retrying", "error"); return false; }
     if (course.previewOnly || courseSource !== "live") { showToast(lang === "zh" ? "請等待即時課程資料更新後再操作。" : "Wait for live course data before making changes.", "error"); return; }
     const rawCode = String(course.code || "");
     const baseCode = rawCode.split("_")[0];
@@ -685,73 +730,25 @@ export default function App() {
           : rawCode;
     if (!codeToToggle) return;
 
-    if (user && getStoredToken()) {
+    return runWrite(async current => {
+      let res;
       try {
-        const res = await apiRequest("/api/auth/completed-courses/toggle", {
-          method: "POST",
-          body: JSON.stringify({ courseCode: codeToToggle }),
-        });
-        setCompletedCourses(res.completed_courses || []);
-        setCompletedCourseDetails(res.completed_course_details || []);
-        fetchCourses();
-        showToast(
-          res.completed
-            ? lang === "zh"
-              ? `已備註「${course.name_zh}」為已修過`
-              : `Marked "${courseName(course, false)}" as completed`
-            : lang === "zh"
-              ? `已取消「${course.name_zh}」的已修過備註`
-              : `Unmarked "${courseName(course, false)}"`,
-          "info",
-        );
+        res = await apiRequest("/api/auth/completed-courses/toggle",{method:"POST",body:JSON.stringify({courseCode:codeToToggle})});
+        if (!current()) return false;
+        if (!Array.isArray(res?.completed_courses) || typeof res.completed !== "boolean") throw new Error("Invalid API response");
       } catch (err) {
-        showToast(err.message, "error");
+        if (current() && (!err.status || err.status >= 500)) setCompletionError("Refresh completion notes before retrying");
+        throw err;
       }
-      return;
-    }
-
-    const exists = completedCourses.includes(codeToToggle);
-    const nextCodes = exists
-      ? completedCourses.filter((item) => item !== codeToToggle)
-      : [...completedCourses, codeToToggle];
-    const nextDetails = exists
-      ? completedCourseDetails.filter((item) => item.code !== codeToToggle)
-      : [
-          ...completedCourseDetails,
-          {
-            code: codeToToggle,
-            name_zh: course.name_zh,
-            name_en: course.name_en,
-            credits: course.credits,
-            category: course.category,
-            department: course.department,
-            tags: course.tags || "",
-          },
-        ];
-    setCompletedCourses(nextCodes);
-    setCompletedCourseDetails(nextDetails);
-    try {
-      localStorage.setItem(
-        "ntunhs_completed_courses",
-        JSON.stringify(nextCodes),
-      );
-      localStorage.setItem(
-        "ntunhs_completed_course_details",
-        JSON.stringify(nextDetails),
-      );
-    } catch {
-      // Ignore storage errors
-    }
-    showToast(
-      !exists
-        ? lang === "zh"
-          ? `已備註「${course.name_zh}」為已修過`
-          : `Marked "${courseName(course, false)}" as completed`
-        : lang === "zh"
-          ? `已取消「${course.name_zh}」的已修過備註`
-          : `Unmarked "${courseName(course, false)}"`,
-      "info",
-    );
+      const {codes,details} = normalizeCompletion(res);
+      setCompletedCourses(codes);
+      setCompletedCourseDetails(details);
+      fetchCourses();
+      showToast(res.completed
+        ? (lang === "zh" ? `已備註「${course.name_zh}」為已修過` : `Marked "${courseName(course,false)}" as completed`)
+        : (lang === "zh" ? `已取消「${course.name_zh}」的已修過備註` : `Unmarked "${courseName(course,false)}"`));
+      return true;
+    });
   };
 
   const getScheduleConflict = (course) => {
@@ -794,7 +791,7 @@ export default function App() {
       if (String(c.category).includes("必修")) req += c.credits || 0;
       else elec += c.credits || 0;
     }
-    return { total, req, elec, left: Math.max(23 - total, 0) };
+    return { total, req, elec, left: Math.max(25 - total, 0) };
   }, [schedule]);
 
   const gradProgress = useMemo(() => {
@@ -970,6 +967,7 @@ export default function App() {
       }
     >
       <MaterialWorkspace
+        key={user ? `account:${authSerial.current}:${user.username}` : "guest"}
         controller={{
           lang,
           setLang,
@@ -979,6 +977,7 @@ export default function App() {
           setActiveTab,
           user,
           authReady,
+          authPending,
           sessionError,
           restoreSession,
           toast,
@@ -994,6 +993,11 @@ export default function App() {
           planningSemester,
           setPlanningSemester,
           schedule,
+          scheduleStatus,
+          scheduleError,
+          refreshSchedule,
+          completionError,
+          refreshCompletion,
           allSchedule,
           completedCourses,
           selectedCourse,

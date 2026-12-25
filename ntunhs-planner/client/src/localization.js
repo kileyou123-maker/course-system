@@ -145,6 +145,23 @@ function translateEnrollmentNote(value) {
 }
 
 const ERRORS = [
+  ["登入已失效，請重新登入。", "Session expired; sign in again"],
+  ["伺服器回傳的帳號資料異常，請重試。", "Invalid account response"],
+  ["請輸入帳號與密碼。", "Username and password are required"],
+  ["請確認註冊資料：帳號至少 3 碼、密碼至少 8 碼並填寫姓名及系所。", "Check registration fields"],
+  ["課表尚未同步，請先重新取得課表。", "Schedule not ready"],
+  ["請等待即時課程資料更新後再操作。", "Wait for live course data before making changes."],
+  ["操作已儲存，但課表同步失敗；請重試同步。", "Saved; schedule refresh failed"],
+  ["操作結果尚未確認，請先重新同步再操作。", "Write result uncertain; refresh before retrying"],
+  ["操作結果尚未確認，請先重新同步已修備註再操作。", "Refresh completion notes before retrying"],
+  ["課程資料格式錯誤。", "Invalid course form"],
+  ["課程代碼、中文課名與授課教師為必填。", "Course code, name and instructor are required"],
+  ["學期格式錯誤（例如 1151）。", "Invalid semester"],
+  ["學分必須為 0–30 的整數。", "Invalid credits"],
+  ["星期及年級必須是 1–7 的整數。", "Invalid weekday or grade"],
+  ["節次須為 1–14 且不可重複。", "Invalid or duplicate periods"],
+  ["JSON 格式錯誤。", "Invalid JSON"],
+  ["請輸入非空的課程陣列。", "Import requires a nonempty course array"],
   ["伺服器連線逾時，請稍後重試。", "Request timed out"],
   ["操作連線逾時，請先確認結果，不要直接重複提交。", "Write request timed out; verify its result before retrying"],
   ["暫時無法驗證先前的登入，請重試或重新登入。", "Unable to verify saved session"],
@@ -287,6 +304,8 @@ export const summaryLabel = (original, english, zh) => bilingualValue(original, 
 export function errorLabel(message, zh) {
   const value = String(message || "");
   if (!value) return "";
+  const row = value.match(/^Import row (\d+): (.+)$/);
+  if (row && zh) return `第 ${row[1]} 筆：${errorLabel(row[2],true)}`;
   const pair = ERRORS.find(([a, b]) => value === a || value === b);
   if (pair) return pair[zh ? 0 : 1].split(" / ")[0].replace(/ \((Authentication required|Admin access required)\)$/, "");
   const request = value.match(/^Request failed \((\d+)\)$/);

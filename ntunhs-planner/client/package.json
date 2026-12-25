@@ -8,7 +8,8 @@
     "prebuild": "node scripts/generate-public-catalog.mjs",
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:ui": "node scripts/generate-public-catalog.mjs && node scripts/test-auth-reliability.mjs"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^31.3.0",
     "vite": "^6.0.11"
   }
 }

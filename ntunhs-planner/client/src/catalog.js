@@ -1,3 +1,4 @@
+import { normalizeCourse } from "./reliability.js";
 // Public read-only catalog helpers. Never include accounts, enrollments,
 // schedules, eligibility decisions or database IDs in the bundled preview.
 export const EMPTY_RESULT = Object.freeze({ items: [], total: 0, page: 1, totalPages: 1 });
@@ -77,8 +78,10 @@ export function buildCourseQuery(filters, authenticated) {
     if (filters.tag && filters.tag !== "ALL") params.set("tag", filters.tag);
     if (filters.program && filters.program !== "ALL") params.set("program", filters.program);
     if (filters.weekday) params.set("weekday", filters.weekday);
-    if (filters.periods?.length) params.set("periods", filters.periods.join(","));
-    params.set("matchMode", filters.matchMode || "strict");
+    if (filters.periods?.length) {
+      params.set("periods", filters.periods.join(","));
+      params.set("matchMode", filters.matchMode || "strict");
+    }
     if (filters.hideConflicts) params.set("hideConflicts", "true");
   }
   const keyword = String(filters.keyword || "").trim();
@@ -88,29 +91,35 @@ export function buildCourseQuery(filters, authenticated) {
   return params.toString();
 }
 
+export function hasAdvancedFilters(filters) {
+  return !!(filters.grade || (filters.tag && filters.tag !== "ALL") || (filters.program && filters.program !== "ALL") || filters.weekday || filters.periods?.length || filters.hideConflicts);
+}
+
 export function validateCoursePage(data) {
   if (!Array.isArray(data?.items) || !Number.isInteger(data.total) ||
       data.total < 0 || !Number.isInteger(data.totalPages) || data.totalPages < 1 ||
       !Number.isInteger(data.page) || data.page < 1) {
     throw new Error("Invalid course response");
   }
-  return data;
+  return { ...data, items: data.items.map(normalizeCourse) };
 }
 
 export function validateMeta(data) {
   if (!["semesters", "departments", "categories", "programs"].every(key => Array.isArray(data?.[key]))) {
     throw new Error("Invalid course response");
   }
+  if (![data.semesters, data.departments, data.categories].every(arr => arr.every(v => typeof v === "string" && v.trim()))) throw new Error("Invalid course response");
+  if (!data.programs.every(v => v && typeof v === "object" && typeof v.code === "string")) throw new Error("Invalid course response");
   return data;
 }
 
 // Only public queries can access the snapshot or anonymous in-memory cache.
 // The same query key must also match the current session before live rows render.
-export function visibleCoursePage({ key, request, authenticated, cached, preview }) {
+export function visibleCoursePage({ key, request, authenticated, cached, preview, allowPublicPreview = false }) {
   const current = request?.key === key ? request : null;
   if (current?.status === "ready" && current.data) return { source: "live", data: current.data };
   if (!authenticated && cached) return { source: "cache", data: cached };
-  if (!authenticated && preview) return { source: "snapshot", data: preview };
+  if ((!authenticated || allowPublicPreview) && preview) return { source: "snapshot", data: preview };
   return { source: "none", data: EMPTY_RESULT };
 }
 
