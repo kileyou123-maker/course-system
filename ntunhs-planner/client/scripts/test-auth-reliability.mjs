@@ -25,7 +25,7 @@ globalThis.fetch=async(url,options={})=>{
  if(u.includes('/api/courses?')){
    const token=options.headers.get('Authorization');
    if(live&&token)return Response.json({items:[sample],total:1,page:1,totalPages:1});
-   return pending('courses',options);
+   return pending(token?'privateCourses':'guestCourses',options);
  }
  if(u.endsWith('/api/schedule')){
    if(options.method==='POST')return pending('add',options);
@@ -53,10 +53,11 @@ try {
  queue.login[0].resolve(Response.json({user:account('a'),token:'token-A'}));
  await wait(()=>body().includes('登入後仍可先查閱')&&body().includes('542'),'signed-in snapshot');assert.equal(body().includes('加入預排'),false);
  await wait(()=>queue.schedule?.length===1,'schedule pending');
+ await wait(()=>queue.privateCourses?.length===1,'private course request pending');
  queue.schedule[0].reject(new Error('Failed to fetch'));
  await wait(()=>body().includes('重試課表'),'schedule retry shown');assert.ok(body().includes('542'));
  scheduleReady=true;click('重試課表');await wait(()=>!body().includes('重試課表'),'schedule resynced');
- live=true;await wait(()=>queue.courses?.length>1,'private courses requested');queue.courses.at(-1).resolve(Response.json({items:[sample],total:1,page:1,totalPages:1}));
+ live=true;queue.privateCourses[0].resolve(Response.json({items:[sample],total:1,page:1,totalPages:1}));
  await wait(()=>button('加入預排')&&!button('加入預排').disabled,'live course mutation enabled');
  console.log('PASS single login; signed-in snapshot while live blocked; schedule failure preserved; retry restores write access');
  const toggle=document.querySelector('button[aria-label^="切換已修備註"]');assert.ok(toggle);toggle.click();toggle.click();await wait(()=>queue.toggle?.length===1,'single toggle');assert.equal(requests.filter(x=>x.u.includes('/completed-courses/toggle')).length,1);
