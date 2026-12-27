@@ -1,38 +1,57 @@
 # 原始碼檢測與弱點掃描證明報告 (SAST & Dependency Audit Report)
 
-> 本文件保留組員於 2026-12-14 的歷史掃描記錄，來源為 [mochi0821/course-system-main Actions](https://github.com/mochi0821/course-system-main/actions/runs/49304660349)；原始 Word 報告亦為該版本。已核實該次三層 npm audit 皆為 0 vulnerabilities、CodeQL job 成功；原報告的單元測試數與告警數並未由此次 CI 獨立驗證。合併後須以 [本倉庫最新 CI](https://github.com/kileyou123-maker/course-system/actions/workflows/sast.yml) 與 Security 告警清單驗收。
-
 - **專案名稱**：北護智慧預選課與課程規劃系統 (`course-system` / `ntunhs-planner`)
-- **正式部署網址**：https://ntunhs-planner.onrender.com
-- **檢測日期**：2026-12-14
-- **掃描範圍**：全專案原始碼（共 20 個 `.js` / `.jsx` / `.mjs` 檔案）與三層 `package.json` 套件相依性
+- **正式部署網址**：https://kileyou123-maker.github.io/course-system/ （備援 API：https://ntunhs-planner.onrender.com）
+- **檢測日期**：2026-12-27
+- **檢測版本**：`main` 分支 commit `f61b075`
+- **掃描範圍**：`ntunhs-planner/` 全部原始碼（`.js` / `.jsx` / `.mjs` 共 29 個檔案）與根目錄、後端、前端三層 `package.json` 相依套件
+- **掃描工具**：GitHub CodeQL（SAST）、`npm audit`
+- **CI 證明**：[Actions run 52108215242（成功）](https://github.com/kileyou123-maker/course-system/actions/runs/52108215242)；[工作流程歷史](https://github.com/kileyou123-maker/course-system/actions/workflows/sast.yml)；[Security 告警清單](https://github.com/kileyou123-maker/course-system/security/code-scanning)
 
 ---
 
 ## 一、總體檢測結果摘要（通過標準：0 Medium / 0 High / 0 Critical）
 
-| 檢測項目 | Critical | High | Medium | Low / Info | 狀態 |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| **原始碼靜態安全檢測 (SAST)** | **0** | **0** | **0** | 0 | **通過 ✓** |
-| **根目錄相依套件掃描 (`npm audit`)** | **0** | **0** | **0** | 0 | **通過 ✓** |
-| **`ntunhs-planner` 後端相依套件 (`npm audit`)** | **0** | **0** | **0** | 0 | **通過 ✓** |
-| **`ntunhs-planner/client` 前端相依套件 (`npm audit`)** | **0** | **0** | **0** | 0 | **通過 ✓** |
-| **自動化單元與資安整合測試 (`npm test`)** | — | — | — | — | **12 / 12 通過 ✓** |
+| 檢測項目 | 結果 | 狀態 |
+| --- | :---: | :---: |
+| 原始碼靜態安全檢測（CodeQL），未關閉告警 | **0 件**（High / Medium / Critical 皆 0） | **通過 ✓** |
+| 根目錄相依套件 (`npm audit`) | 0 vulnerabilities | **通過 ✓** |
+| `ntunhs-planner` 後端相依套件 (`npm audit`) | 0 vulnerabilities | **通過 ✓** |
+| `ntunhs-planner/client` 前端相依套件 (`npm audit`) | 0 vulnerabilities | **通過 ✓** |
+| 後端自動化測試 (`npm test`) | 37 / 37 通過 | **通過 ✓** |
+| CI 三項工作（npm-audit、integration-tests、codeql） | 全部成功 | **通過 ✓** |
+
+上表數字來自 2026-12-27 的 CI 執行結果與同日於本機重跑的 `npm audit`、`npm test`，可於上方連結自行驗證。
 
 ---
 
-## 二、已修復與驗證之資安項目說明
+## 二、本次掃描發現與修復
 
-1. **零硬編碼金鑰與敏感憑證（Hardcoded Secrets）**：
-   - `ntunhs-planner/server/middleware/auth.js`：JWT 密鑰由環境變數 `process.env.JWT_SECRET` 注入（未設定時於執行期以 `crypto.randomBytes(32)` 動態產生）。
-   - `ntunhs-planner/server/db.js`：已移除預設範例密碼字串，改由 `process.env.DEMO_STUDENT_PASSWORD` / `process.env.DEMO_ADMIN_PASSWORD` 注入（未設定時以 `crypto.randomBytes(16)` 隨機產生），並採用 `crypto.scryptSync` 加鹽雜湊與 `crypto.timingSafeEqual` 驗證。
-   - 根目錄 `server.js`：已移除範例連線字串，改由 `process.env.MONGODB_URI` 注入，並加上 `helmet` 與請求大小限制（`1mb`）。
-2. **相依套件零已知漏洞（0 CVE）**：
-   - 根目錄執行 `npm audit fix` 清除原有 6 項已知漏洞（含 3 Critical、2 High、1 Moderate）。
-   - `ntunhs-planner` 已移除含高風險原型污染漏洞之 `xlsx` 套件，使前後端 `npm audit` 皆為 **0 vulnerabilities**。
-3. **注入攻擊與 XSS 防護**：
-   - 全數 SQLite 查詢皆採用參數化查詢（Prepared Statements）防範 SQL Injection。
-   - 前端 React 全面使用 JSX 自動跳脫輸出，無 `dangerouslySetInnerHTML` 或 `innerHTML` 風險。
-   - API 伺服器整合 `helmet`（CSP、X-Frame-Options）與 `express-rate-limit` 速率限制。
-4. **自動化 CI 掃描**：
-   - 已於 `.github/workflows/sast.yml` 設定 GitHub Actions（`npm audit --audit-level=moderate` + **GitHub CodeQL SAST**），每次推送至 `main` 分支皆會自動執行安全掃描。
+2026-12-15 起，CodeQL 回報 9 件 `js/missing-rate-limiting`（High）告警，位置在 `server/routes/courses.js` 與 `server/routes/schedule.js`。
+
+- **原因**：限速原本只在 `server/index.js` 以 `app.use('/api', apiLimiter)` 套用於整個 `/api`，CodeQL 無法從路由處理函式看出已被限速。
+- **修復（commit `f61b075`）**：新增 `server/middleware/rateLimit.js` 集中定義限速器；於 `courses.js`、`schedule.js` 兩個 router 直接掛上 `router.use(apiLimiter)`，登入路由與 `/api/health` 亦個別套用。限速數值不變（一般 API 每 15 分鐘 300 次、登入相關 30 次）。
+- **驗證**：修復後 CodeQL 重新掃描，9 件告警全部轉為「已修復」，未關閉告警為 0 件；37 項測試全數通過。
+
+---
+
+## 三、資安控制措施
+
+1. **無硬編碼金鑰與敏感憑證**
+   - JWT 密鑰由環境變數 `JWT_SECRET` 注入，未設定時於執行期隨機產生。
+   - 示範帳號密碼由 `DEMO_STUDENT_PASSWORD` / `DEMO_ADMIN_PASSWORD` 注入，未設定時隨機產生；密碼以 `crypto.scryptSync` 加鹽雜湊、`crypto.timingSafeEqual` 比對。
+2. **相依套件零已知漏洞**：三層 `npm audit` 皆為 0；已移除含原型污染漏洞的 `xlsx` 套件。
+3. **注入與 XSS 防護**：SQLite 查詢全面使用參數化查詢；前端 React 以 JSX 自動跳脫輸出；API 使用 `helmet`（CSP 與安全標頭）與 `express-rate-limit`。
+4. **自動化掃描**：`.github/workflows/sast.yml` 於每次推送至 `main` 執行 `npm audit` 與 CodeQL，並執行測試與建置。
+
+---
+
+## 四、歷史紀錄
+
+組員於 2026-12-14 在 [mochi0821/course-system-main](https://github.com/mochi0821/course-system-main/actions/runs/49304660349) 的掃描（commit `f6fa6aa7`）為本專案資安修正的來源，其 Word 版報告（`SAST_弱點掃描證明報告.docx`）保留作為歷史紀錄。該報告所述的測試數量並未由當時 CI 獨立驗證，**本檔所列數據以 2026-12-27 的結果為準**。
+
+## 五、已知限制
+
+- CodeQL 與 `npm audit` 只能發現已知模式與已公開漏洞，不代表系統絕對安全。
+- 根目錄的 `server.js`（早期練習範例）不屬於期末專題範圍，詳見 [README 範圍說明](./README.md)。
+- 公開課程快照在建置時產生，不保證反映最新開課資訊。
