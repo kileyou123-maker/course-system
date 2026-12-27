@@ -3,6 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 
+// DATABASE_URL enables the independent persistent backend; legacy proxy is
+// retained only for deployments that have not yet been configured.
+if (process.env.DATABASE_URL) {
+  process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+  await import('./index.js');
+} else {
 const app = express();
 const upstream = 'https://ntunhs-course-system-web.onrender.com';
 const routes = /^\/api\/(health|auth\/(login|register|me|completed-courses\/toggle)|courses(?:\/meta|\/import|\/\d+)?|schedule(?:\/share|\/shared\/[a-f0-9]+|\/\d+)?)$/;
@@ -61,3 +67,5 @@ app.use('/api', express.raw({type:()=>true,limit:'1mb'}), async (req,res)=>{
 app.use(express.static(dist,{index:'index.html'}));
 app.use((_req,res)=>res.sendStatus(404));
 app.listen(Number(process.env.PORT||3001),'0.0.0.0',()=>console.log('NTUNHS hosted frontend ready'));
+
+}

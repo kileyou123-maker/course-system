@@ -8,7 +8,7 @@ import { seed1151Catalog } from './seed_1151.js';
 const dataDir = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.resolve(process.cwd(), 'server', 'data');
-const dbPath = process.env.DB_PATH === ':memory:'
+const dbPath = process.env.DATABASE_URL || process.env.DB_PATH === ':memory:'
   ? ':memory:'
   : process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(dataDir, 'courses.db');
 if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });

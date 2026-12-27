@@ -1,5 +1,6 @@
 import express from 'express';
-import { db, computePeriodMask } from '../db.js';
+import { computePeriodMask } from '../db.js';
+import { storage as db, asyncRoute, isUniqueViolation } from '../storage.js';
 import { optionalAuth, requireAdmin } from '../middleware/auth.js';
 import { apiLimiter } from '../middleware/rateLimit.js';
 
@@ -11,19 +12,22 @@ function parseCredits(value, fallback = 2) {
   return Number.isNaN(credits) ? fallback : credits;
 }
 
-function attachCourseDetails(courses, user) {
-  const progStmt = db.prepare(`
-    SELECT p.code, p.name, p.name_en
-    FROM programs p
-    JOIN course_programs cp ON cp.program_id = p.id
-    WHERE cp.course_id = ?
-  `);
-  const teacherStmt = db.prepare('SELECT * FROM teachers WHERE name = ?');
+async function attachCourseDetails(courses, user) {
+  const [programRows, teachers] = await Promise.all([
+    db.prepare('SELECT cp.course_id, p.code, p.name, p.name_en FROM programs p JOIN course_programs cp ON cp.program_id = p.id').all(),
+    db.prepare('SELECT * FROM teachers').all()
+  ]);
+  const programsByCourse = new Map();
+  for (const { course_id, ...program } of programRows) {
+    if (!programsByCourse.has(course_id)) programsByCourse.set(course_id, []);
+    programsByCourse.get(course_id).push(program);
+  }
+  const teachersByName = new Map(teachers.map(teacher => [teacher.name, teacher]));
 
   let userRow = null;
   let completed = [];
   if (user?.id) {
-    userRow = db.prepare('SELECT grade, completed_courses FROM users WHERE id = ?').get(user.id);
+    userRow = await db.prepare('SELECT grade, completed_courses FROM users WHERE id = ?').get(user.id);
     if (userRow) {
       try {
         completed = JSON.parse(userRow.completed_courses || '[]');
@@ -34,8 +38,8 @@ function attachCourseDetails(courses, user) {
   }
 
   return courses.map((c) => {
-    const programs = progStmt.all(c.id);
-    const teacher = teacherStmt.get(c.teacher_name) || null;
+    const programs = programsByCourse.get(c.id) || [];
+    const teacher = teachersByName.get(c.teacher_name) || null;
 
     let eligible = true;
     let reasonZh = null;
@@ -66,15 +70,16 @@ function attachCourseDetails(courses, user) {
   });
 }
 
-router.get('/meta', (_req, res) => {
-  const semesters = db.prepare('SELECT DISTINCT semester FROM courses ORDER BY semester DESC').all().map((r) => r.semester);
-  const departments = db.prepare('SELECT DISTINCT department FROM courses ORDER BY department').all().map((r) => r.department);
-  const categories = db.prepare('SELECT DISTINCT category FROM courses ORDER BY category').all().map((r) => r.category);
-  const programs = db.prepare('SELECT id, code, name, name_en, required_credits FROM programs ORDER BY id').all();
+router.get('/meta', asyncRoute(async (_req, res) => {
+  const semesters = (await db.prepare('SELECT DISTINCT semester FROM courses ORDER BY semester DESC').all()).map((r) => r.semester);
+  const departments = (await db.prepare('SELECT DISTINCT department FROM courses ORDER BY department').all()).map((r) => r.department);
+  const categories = (await db.prepare('SELECT DISTINCT category FROM courses ORDER BY category').all()).map((r) => r.category);
+  const programs = await db.prepare('SELECT id, code, name, name_en, required_credits FROM programs ORDER BY id').all();
   res.json({ semesters, departments, categories, programs });
-});
+}));
 
-router.get('/', optionalAuth, (req, res) => {
+router.get('/', optionalAuth, asyncRoute(async (req, res) => {
+  if (!req.user && ['grade','tag','program','weekday','periods','matchMode','hideConflicts'].some(key => Object.hasOwn(req.query, key))) return res.status(401).json({error:'請先登入 / Sign in required'});
   const semester = String(req.query.semester || '').trim();
   const department = String(req.query.department || '').trim();
   const category = String(req.query.category || '').trim();
@@ -132,7 +137,7 @@ router.get('/', optionalAuth, (req, res) => {
   }
   if (keyword) {
     const like = `%${keyword}%`;
-    where.push('(c.name_zh LIKE ? OR c.name_en LIKE ? OR c.code LIKE ? OR c.teacher_name LIKE ? OR c.teacher_en LIKE ?)');
+    where.push('(c.name_zh LIKE ? OR LOWER(c.name_en) LIKE LOWER(?) OR c.code LIKE ? OR c.teacher_name LIKE ? OR LOWER(c.teacher_en) LIKE LOWER(?))');
     params.push(like, like, like, like, like);
   }
   if (program && program !== 'ALL') {
@@ -145,11 +150,11 @@ router.get('/', optionalAuth, (req, res) => {
   }
 
   const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-  const allRows = db.prepare(`SELECT c.* FROM courses c ${whereClause} ORDER BY c.id ASC`).all(...params);
+  const allRows = await db.prepare(`SELECT c.* FROM courses c ${whereClause} ORDER BY c.id ASC`).all(...params);
 
   let filteredRows = allRows;
   if (hideConflicts && req.user?.id) {
-    const scheduled = db
+    const scheduled = await db
       .prepare(`
         SELECT c.id, c.semester, c.weekday, c.period_mask
         FROM user_schedules us
@@ -170,15 +175,15 @@ router.get('/', optionalAuth, (req, res) => {
   const paged = filteredRows.slice(offset, offset + limit);
 
   res.json({
-    items: attachCourseDetails(paged, req.user),
+    items: await attachCourseDetails(paged, req.user),
     total,
     page,
     limit,
     totalPages: Math.max(Math.ceil(total / limit), 1)
   });
-});
+}));
 
-router.post('/', requireAdmin, (req, res) => {
+router.post('/', requireAdmin, asyncRoute(async (req, res) => {
   const b = req.body || {};
   const code = String(b.code || '').trim();
   const semester = String(b.semester || '1151').trim();
@@ -197,12 +202,14 @@ router.post('/', requireAdmin, (req, res) => {
     return res.status(400).json({ error: '課程代碼、中文課名與授課教師為必填欄位' });
   }
 
-  const existing = db.prepare('SELECT id FROM courses WHERE code = ?').get(code);
+  const existing = await db.prepare('SELECT id FROM courses WHERE code = ?').get(code);
   if (existing) {
     return res.status(409).json({ error: '課程代碼已存在' });
   }
 
-  const info = db
+  let info;
+  try {
+    info = await db
     .prepare(`
       INSERT INTO courses (
         code, semester, department, grade, name_zh, name_en, credits, category,
@@ -232,19 +239,23 @@ router.post('/', requireAdmin, (req, res) => {
       b.exemption_note_zh || null,
       b.syllabus_summary_zh || null
     );
+  } catch (error) {
+    if (isUniqueViolation(error)) return res.status(409).json({ error: '課程代碼已存在' });
+    throw error;
+  }
 
-  const created = db.prepare('SELECT * FROM courses WHERE id = ?').get(info.lastInsertRowid);
+  const created = await db.prepare('SELECT * FROM courses WHERE id = ?').get(info.lastInsertRowid);
   return res.status(201).json({ item: created });
-});
+}));
 
-router.put('/:id', requireAdmin, (req, res) => {
+router.put('/:id', requireAdmin, asyncRoute(async (req, res) => {
   const id = Number.parseInt(req.params.id, 10);
-  const existing = db.prepare('SELECT * FROM courses WHERE id = ?').get(id);
+  const existing = await db.prepare('SELECT * FROM courses WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: '找不到課程' });
 
   const b = req.body || {};
   const periods = b.periods !== undefined ? String(b.periods).trim() : existing.periods;
-  db.prepare(`
+  await db.prepare(`
     UPDATE courses SET
       name_zh = ?, name_en = ?, credits = ?, category = ?,
       teacher_name = ?, weekday = ?, periods = ?, period_mask = ?, room = ?,
@@ -265,18 +276,18 @@ router.put('/:id', requireAdmin, (req, res) => {
     id
   );
 
-  const updated = db.prepare('SELECT * FROM courses WHERE id = ?').get(id);
+  const updated = await db.prepare('SELECT * FROM courses WHERE id = ?').get(id);
   return res.json({ item: updated });
-});
+}));
 
-router.delete('/:id', requireAdmin, (req, res) => {
+router.delete('/:id', requireAdmin, asyncRoute(async (req, res) => {
   const id = Number.parseInt(req.params.id, 10);
-  const info = db.prepare('DELETE FROM courses WHERE id = ?').run(id);
+  const info = await db.prepare('DELETE FROM courses WHERE id = ?').run(id);
   if (info.changes === 0) return res.status(404).json({ error: '找不到課程' });
   return res.json({ deleted: true });
-});
+}));
 
-router.post('/import', requireAdmin, (req, res) => {
+router.post('/import', requireAdmin, asyncRoute(async (req, res) => {
   const items = Array.isArray(req.body?.courses) ? req.body.courses : [];
   if (items.length === 0) {
     return res.status(400).json({ error: '請提供要匯入的課程陣列 (courses)' });
@@ -293,7 +304,7 @@ router.post('/import', requireAdmin, (req, res) => {
   for (const item of items) {
     if (!item.code || !item.name_zh || !item.teacher_name) continue;
     const periods = String(item.periods || '1,2');
-    const info = stmt.run(
+    const info = await stmt.run(
       String(item.code).trim(),
       String(item.semester || '1151').trim(),
       String(item.department || '資訊管理系 (22140)').trim(),
@@ -314,6 +325,6 @@ router.post('/import', requireAdmin, (req, res) => {
   }
 
   return res.json({ inserted, totalSubmitted: items.length });
-});
+}));
 
 export default router;

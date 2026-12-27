@@ -13,6 +13,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const password = randomBytes(18).toString('hex');
 const runId = randomBytes(5).toString('hex');
 let directory, child, origin, adminToken;
+const pgTestUrl = process.env.PG_TEST_DATABASE_URL;
+const jwtSecret = randomBytes(32).toString('hex');
+let runtimeEnv;
 let counter = 0;
 
 async function request(route, { token, method = 'GET', body } = {}) {
@@ -56,28 +59,29 @@ before(async () => {
     });
   });
   origin = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['server/index.js', '--host', '127.0.0.1', '--port', String(port)], {
-    cwd: root,
-    env: {
+  runtimeEnv = {
       ...process.env, DB_PATH: path.join(directory, 'isolated', 'courses.db'),
-      NODE_ENV: 'production', CLIENT_ORIGIN: 'https://kileyou123-maker.github.io', JWT_SECRET: randomBytes(32).toString('hex'),
-      DEMO_STUDENT_PASSWORD: password, DEMO_ADMIN_PASSWORD: password
-    },
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
+      NODE_ENV: 'production', CLIENT_ORIGIN: 'https://kileyou123-maker.github.io', JWT_SECRET: jwtSecret,
+      DEMO_STUDENT_PASSWORD: password, DEMO_ADMIN_PASSWORD: password, DATABASE_URL: pgTestUrl || ''
+  };
+  await startServer();
+  assert.equal((await request('/health')).status, 200);
+  const login = await request('/auth/login', { method: 'POST', body: { username: 'admin01', password } });
+  assert.equal(login.status, 200);
+  adminToken = login.data.token;
+});
+
+async function startServer() {
+  child = spawn(process.execPath, ['server/index.js', '--host', '127.0.0.1', '--port', new URL(origin).port], { cwd: root, env: runtimeEnv, stdio: ['ignore','pipe','pipe'] });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Isolated API server did not start')), 15000);
+    const timer = setTimeout(() => reject(new Error('Isolated API server did not start')), 60000);
     child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`API server exited before startup (${code})`)); });
     child.stdout.on('data', (data) => {
       if (data.toString().includes('server running')) { clearTimeout(timer); resolve(); }
     });
     child.stderr.on('data', () => {});
   });
-  assert.equal((await request('/health')).status, 200);
-  const login = await request('/auth/login', { method: 'POST', body: { username: 'admin01', password } });
-  assert.equal(login.status, 200);
-  adminToken = login.data.token;
-});
+}
 
 after(async () => {
   if (child && child.exitCode === null) {
@@ -87,6 +91,11 @@ after(async () => {
 });
 
 test('CLI host/port and DB_PATH start an isolated catalog with only generic demo accounts', async () => {
+  if (pgTestUrl) {
+    assert.equal((await request('/health')).data.database, 'postgres');
+    assert.ok((await request('/courses?semester=ALL')).data.total >= 2658);
+    return;
+  }
   const dbFile = path.join(directory, 'isolated', 'courses.db');
   assert.ok((await stat(dbFile)).size > 0);
   const db = new DatabaseSync(dbFile, { readOnly: true });
@@ -202,4 +211,25 @@ test('schedules are account isolated and public shares contain only the selected
   const preflight=await fetch(`${origin}/api/schedule`,{method:'OPTIONS',headers:{Origin:'https://kileyou123-maker.github.io','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'}});
   assert.equal(preflight.status,204);
   assert.match(preflight.headers.get('access-control-allow-headers'),/Authorization/);
+});
+
+test('self-registration, duplicate submission, role escalation, and restart persistence', async () => {
+  const username = 'registration-' + runId;
+  const body = { username, password, name: '新註冊測試', grade: 3, role: 'admin' };
+  const results = await Promise.all([request('/auth/register', { method: 'POST', body }), request('/auth/register', { method: 'POST', body })]);
+  assert.deepEqual(results.map(r => r.status).sort(), [201, 409]);
+  const created = results.find(r => r.status === 201).data;
+  assert.equal(created.user.role, 'student');
+  const token = created.token;
+  const item = await course({ semester: '9981' });
+  assert.equal((await request('/schedule', { token, method: 'POST', body: { courseId: item.id } })).status, 201);
+  assert.equal((await request('/auth/completed-courses/toggle', { token, method: 'POST', body: { courseCode: item.code } })).status, 200);
+  assert.equal((await request('/courses', { token, method: 'POST', body: {} })).status, 403);
+  await new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
+  await startServer();
+  const login = await request('/auth/login', { method: 'POST', body: { username, password } });
+  assert.equal(login.status, 200);
+  assert.ok(login.data.user.completed_courses.includes(item.code));
+  assert.ok((await request('/schedule', { token: login.data.token })).data.items.some(c => c.id === item.id));
+  assert.equal((await request('/schedule', { token })).status, 200);
 });

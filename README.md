@@ -6,22 +6,21 @@
 
 | 路徑 | 性質 | 是否屬於期末專題 |
 | --- | --- | --- |
-| `ntunhs-planner/` | 課程查詢與預排課系統（React + Express + SQLite） | **是** |
+| `ntunhs-planner/` | 課程查詢與預排課系統（React + Express + PostgreSQL / SQLite） | **是** |
 | `SAST_SECURITY_REPORT.md`、`SAST_弱點掃描證明報告.docx` | 資安掃描報告 | **是** |
 | `drone-quiz/`、`retro-rhythm/` | 與課程無關的個人網頁練習 | 否 |
 | `server.js`、`package.json`（根目錄） | 早期的練習用 Express 範例，與課程系統無關 | 否 |
 
-本專案針對國立臺北護理健康大學現行「課程查詢系統」之痛點進行前後端重構與優化，主要網站應用位於 [`ntunhs-planner/`](./ntunhs-planner)，並已部署至正式前端：**[GitHub Pages](https://kileyou123-maker.github.io/course-system/)**；[Render 備援網站與 API 代理](https://ntunhs-planner.onrender.com)。
+本專案針對國立臺北護理健康大學現行「課程查詢系統」之痛點進行前後端重構與優化，主要網站應用位於 [`ntunhs-planner/`](./ntunhs-planner)，並已部署至正式前端：**[GitHub Pages](https://kileyou123-maker.github.io/course-system/)**；[Render 備援網站與 API](https://ntunhs-planner.onrender.com)。
 
 ## 系統架構圖
 
 ```mermaid
 flowchart LR
   User["使用者瀏覽器 / 手機 (RWD / Material UI)"] -->|"HTTPS / JSON"| Frontend["React 19 + MUI 前端"]
-  Frontend -->|"/api/* (AJAX + 300ms Debounce)"| Proxy["Render API 代理 / 權限檢查"]
-  Proxy -->|"HTTPS"| Backend["原系統 Express API"]
+  Frontend -->|"HTTPS /api/*"| Backend["Render Express API（獨立後端）"]
   Backend -->|"Helmet + RateLimit + JWT + scrypt"| Auth["身份驗證與資安中介層"]
-  Backend -->|"Parameterized SQL + 14-bit Bitmask"| DB[("SQLite 資料庫 (courses.db)")]
+  Backend -->|"Parameterized SQL + 14-bit Bitmask"| DB[("PostgreSQL（雲端）/ SQLite（本機）")]
 ```
 
 ## 資料庫關聯圖 (ERD)
@@ -118,14 +117,12 @@ npm start
 
 ## 雲端部署（GitHub Pages + Render）
 
-GitHub Pages 發布靜態 React 前端（`/course-system/`），API 請求統一經由 Render 代理，僅允許正式 Pages origin 與 Render 自身 origin。GitHub Pages 不執行後端程式或資料庫；保留 Render 備援入口。
-正式服務使用 GitHub 原倉庫 main 分支與 Render 新加坡免費 Web Service，保留原系統帳號及資料。
+GitHub Pages 發布靜態 React 前端（`/course-system/`），Render 提供 API 與備援入口。正式獨立部署需設定 PostgreSQL 連線，才能不依賴原系統。原系統帳號及個人資料不移轉；學生可註冊新帳號。首次初始化由版本庫既有的課程種子建立完整公開課程、教師、學程與關聯，之後不會重置個人課表或已修紀錄。
 - **Root Directory**：倉庫根目錄
-- **Build Command**：`cd ntunhs-planner && npm ci && npm --prefix client ci && VITE_BACKEND_MODE=upstream npm run build`
+- **Build Command**：`cd ntunhs-planner && npm ci && npm --prefix client ci && npm run build`
 - **Start Command**：`node ntunhs-planner/server/hosted-render.mjs`
-- **Environment Variables**：`NODE_VERSION=24`
-- **資料來源**：原系統 `https://ntunhs-course-system-web.onrender.com`。代理模式的登入、課程與個人課表資料仍在原系統；本倉庫獨立 SQLite 後端的修正不會直接更新原系統。上述 ERD 描述獨立後端模型。
-- 如需獨立部署後端，使用 `ntunhs-planner` 為根目錄、`npm start`，設定 JWT 與示範帳號密碼，並配置持久磁碟保存 SQLite。
+- **Environment Variables**：`NODE_VERSION=24`、`DATABASE_URL`（Render PostgreSQL Internal URL）、`JWT_SECRET`（至少 32 字元的隨機值）、`CLIENT_ORIGIN=https://kileyou123-maker.github.io`、選填 `DEMO_STUDENT_PASSWORD` 與 `DEMO_ADMIN_PASSWORD`（初始化示範帳號）。
+- PostgreSQL 免費方案有期限，僅供本次期末展示；如未配置 `DATABASE_URL`，Hosted 入口仍沿用舊代理，不能視為已切換。SQLite 僅供本機開發與測試，無持久磁碟的免費 Render 不應儲存正式帳號。
 
 ### 免費部署的課程查詢效能
 GitHub Pages 建置時（`npm run build`）從版本庫既有的 `server/seed_history.json` 產生公開課程唯讀快照，訪客無須等 Render 啟動即可搜尋、篩選與翻頁。快照只含公開課程欄位，不包含帳號、個人課表、正式資料庫 ID 或修課資格；畫面會標註資料來源，並在背景取得即時結果。匿名查詢在前端記憶體保留最多 20 組、5 分鐘的相同查詢結果。連線逾時或失敗時可明確重試，不重送寫入操作。登入後的基本查詢也可先顯示明確標註的唯讀公開快照；進階查詢、預排、管理及其他個人化資料一律使用即時 API；免費 Render 仍可能需要冷啟動時間，快照不保證反映最新開課資訊。
@@ -138,7 +135,7 @@ GitHub Pages 建置時（`npm run build`）從版本庫既有的 `server/seed_hi
 
 ## 資安合規與弱點掃描
 - 無任何硬編碼金鑰、密碼或資料庫連線字串（全面改用 `process.env` 注入，預設測試帳號若未設定環境變數則於執行期以 `crypto.randomBytes` 隨機產生）。
-- SQLite 查詢全面使用參數化查詢（Prepared Statements）防止 SQL Injection。
+- PostgreSQL 與 SQLite 均使用參數化查詢防止 SQL Injection。
 - 使用 `helmet` 設定 CSP 與安全標頭，並以 `express-rate-limit` 防護暴力破解。
 - 密碼採 `crypto.scryptSync` 加鹽雜湊與 `crypto.timingSafeEqual` 比對。
 - 組員倉庫 2026-12-14 的掃描已通過；合併後必須以本倉庫 Actions 最新結果及 Security 告警清單驗收，不將舊報告視為本次掃描證明。

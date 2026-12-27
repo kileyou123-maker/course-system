@@ -1256,7 +1256,7 @@ function MaterialPlanner({
                     <Box component="form" onSubmit={onAuth}>
                       <Stack spacing={3}>
                         <Alert severity="info">
-                          {L("此預覽沿用原系統帳號與資料；預排及已修備註變更會儲存回原系統。", "This preview uses the existing account and data. Plan and completion changes are saved to the original system.")}
+                          {L("使用本專題帳號登入或自行註冊；請勿使用學校正式系統的密碼。", "Sign in or register a project account. Do not use your official school system password.")}
                         </Alert>
                         <TextField disabled={authPending || !authReady} required label={L("帳號", "Username")} autoComplete="username" value={authForm.username} onChange={e => setAuthForm(p => ({
                     ...p,

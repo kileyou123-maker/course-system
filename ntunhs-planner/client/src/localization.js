@@ -188,6 +188,7 @@ const ERRORS = [
   ["課程代碼、中文課名與授課教師為必填欄位", "Course code, Chinese course name and instructor are required."],
   ["課程代碼已存在", "Course code already exists."],
   ["請提供要匯入的課程陣列 (courses)", "Provide an array of courses to import."],
+  ["服務暫時無法使用，請稍後重試。", "The service is temporarily unavailable. Try again later."],
   ["原系統暫時無法連線，請稍後重試。", "The upstream system is temporarily unavailable. Try again later."],
   ["跨來源請求遭拒", "Cross-origin request refused"],
   ["找不到 API 路徑", "Unknown API route"],
