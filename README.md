@@ -1,5 +1,16 @@
 # 北護智慧預選課與課程規劃系統 (NTUNHS Course Planner)
 
+## 倉庫範圍說明
+
+本倉庫同時存放其他練習專案。**期末專題（課程查詢系統）的繳交與評分範圍僅限 [`ntunhs-planner/`](./ntunhs-planner)**，資安掃描（`.github/workflows/sast.yml`）與部署（`ntunhs-pages.yml`）也都針對此目錄。
+
+| 路徑 | 性質 | 是否屬於期末專題 |
+| --- | --- | --- |
+| `ntunhs-planner/` | 課程查詢與預排課系統（React + Express + SQLite） | **是** |
+| `SAST_SECURITY_REPORT.md`、`SAST_弱點掃描證明報告.docx` | 資安掃描報告 | **是** |
+| `drone-quiz/`、`retro-rhythm/` | 與課程無關的個人網頁練習 | 否 |
+| `server.js`、`package.json`（根目錄） | 早期的練習用 Express 範例，與課程系統無關 | 否 |
+
 本專案針對國立臺北護理健康大學現行「課程查詢系統」之痛點進行前後端重構與優化，主要網站應用位於 [`ntunhs-planner/`](./ntunhs-planner)，並已部署至正式前端：**[GitHub Pages](https://kileyou123-maker.github.io/course-system/)**；[Render 備援網站與 API 代理](https://ntunhs-planner.onrender.com)。
 
 ## 系統架構圖
