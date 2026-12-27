@@ -5,7 +5,21 @@ const {JSDOM}=jsdom;
 const dom=new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',{url:'https://kileyou123-maker.github.io/course-system/',pretendToBeVisual:true});
 for(const k of ['window','document','navigator','HTMLElement','Element','Node','DocumentFragment','MutationObserver','localStorage','location','getComputedStyle','requestAnimationFrame','cancelAnimationFrame','innerWidth','innerHeight']) Object.defineProperty(globalThis,k,{configurable:true,writable:true,value: k==='window'?dom.window:typeof dom.window[k]==='function'&&['getComputedStyle','requestAnimationFrame','cancelAnimationFrame'].includes(k)?dom.window[k].bind(dom.window):dom.window[k]});
 globalThis.addEventListener=window.addEventListener.bind(window);globalThis.removeEventListener=window.removeEventListener.bind(window);globalThis.scrollTo=()=>{};
-window.matchMedia=()=>({matches:true,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){},dispatchEvent(){return true}});
+let reduced=false;
+const motionListeners=new Set();
+window.matchMedia=query=>{
+ const motion=query.includes('prefers-reduced-motion');
+ const listeners=motion?motionListeners:new Set();
+ return {get matches(){return motion?reduced:true}, media:query,
+  addListener(fn){listeners.add(fn)},removeListener(fn){listeners.delete(fn)},
+  addEventListener(_,fn){listeners.add(fn)},removeEventListener(_,fn){listeners.delete(fn)},dispatchEvent(){return true}};
+};
+const setReduced=value=>{reduced=value;for(const fn of motionListeners)fn({matches:value,media:'(prefers-reduced-motion: reduce)'});};
+const animations=[];
+window.Element.prototype.animate=function(frames,options){
+ const record={page:this.dataset.plannerPage,frames,options,cancelled:false};animations.push(record);
+ return {cancel(){record.cancelled=true}};
+};
 globalThis.ResizeObserver=class {observe(){}unobserve(){}disconnect(){}};
 const snapshot=JSON.parse(await readFile('src/generated/public-catalog.json','utf8'));
 
@@ -45,13 +59,36 @@ const enter=(role,value)=>{const input=document.querySelector(role);assert.ok(in
 try {
  root.render(React.createElement(App));
  await wait(()=>body().includes('公開課程快照')&&body().includes('542'),'guest catalog');
+ await wait(()=>animations.some(x=>x.page==='search'),'page entry animation');
+ assert.equal(document.querySelector('.planner-loading-skeleton'),null);
+ console.log('PASS public preview remains available during live loading, without skeleton replacing results');
  window.location.hash='/auth';await wait(()=>document.querySelector('input[autocomplete=username]'),'auth form');
+ await wait(()=>animations.some(x=>x.page==='auth'),'auth page transition');
+ assert.ok(animations.find(x=>x.page==='search').cancelled);
+ const usernameInput=document.querySelector('input[autocomplete=username]');
  enter('input[autocomplete=username]','alpha');enter('input[autocomplete=current-password]','fake-password');
+ usernameInput.focus();
+ document.querySelector('button[aria-label="切換深色模式"]').click();
+ await wait(()=>document.querySelector('button[aria-label="切換淺色模式"]'),'theme changed');
+ assert.equal(document.querySelector('input[autocomplete=username]'),usernameInput);
+ assert.equal(usernameInput.value,'alpha');
+ assert.equal(document.activeElement,usernameInput);
+ const initialMotionCount=animations.length;
+ setReduced(true);
+ await wait(()=>animations.filter(x=>x.page==='auth').every(x=>x.cancelled),'cancel motion on preference change');
+ assert.equal(animations.length,initialMotionCount);
+ window.location.hash='/search';await wait(()=>document.querySelector('main[data-planner-page="search"]'),'reduced search');
+ window.location.hash='/auth';await wait(()=>document.querySelector('input[autocomplete=username]'),'reduced auth');
+ assert.equal(animations.length,initialMotionCount);
+ assert.equal(document.querySelector('input[autocomplete=username]').value,'alpha');
+ setReduced(false);
+ await wait(()=>animations.length>initialMotionCount,'restore normal motion');
+ console.log('PASS page transition cleanup; theme preserves focused inputs; reduced-motion navigation remains immediate');
  await wait(()=>button('登入')&&!button('登入').disabled,'submit enabled');
  const form=document.querySelector('form');form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
  await wait(()=>queue.login?.length===1,'single login');assert.equal(requests.filter(x=>x.u.includes('/api/auth/login')).length,1);
  queue.login[0].resolve(Response.json({user:account('a'),token:'token-A'}));
- await wait(()=>body().includes('登入後仍可先查閱')&&body().includes('542'),'signed-in snapshot');assert.equal(body().includes('加入預排'),false);
+ await wait(()=>body().includes('登入後仍可先查閱')&&body().includes('542'),'signed-in snapshot');assert.equal(body().includes('加入預排'),false);assert.equal(document.querySelector('.planner-loading-skeleton'),null);
  await wait(()=>queue.schedule?.length===1,'schedule pending');
  await wait(()=>queue.privateCourses?.length===1,'private course request pending');
  queue.schedule[0].reject(new Error('Failed to fetch'));
@@ -60,6 +97,13 @@ try {
  live=true;queue.privateCourses[0].resolve(Response.json({items:[sample],total:1,page:1,totalPages:1}));
  await wait(()=>button('加入預排')&&!button('加入預排').disabled,'live course mutation enabled');
  console.log('PASS single login; signed-in snapshot while live blocked; schedule failure preserved; retry restores write access');
+ window.location.hash='/progress';await wait(()=>document.querySelector('main[data-planner-page="progress"] .planner-credit-progress'),'animated credit progress');
+ assert.equal(document.querySelectorAll('main[data-planner-page="progress"] .planner-credit-progress').length,8);
+ window.location.hash='/schedule';await wait(()=>document.querySelector('main[data-planner-page="schedule"]'),'schedule page');
+ window.location.hash='/search';await wait(()=>button('加入預排'),'return to search');
+ await wait(()=>animations.some(x=>x.page==='progress')&&animations.some(x=>x.page==='schedule'),'private page animations');
+ assert.ok(!document.querySelector('main[data-planner-page="progress"]'));
+ console.log('PASS progress and schedule navigation with no retained previous page');
  const toggle=document.querySelector('button[aria-label^="切換已修備註"]');assert.ok(toggle);toggle.click();toggle.click();await wait(()=>queue.toggle?.length===1,'single toggle');assert.equal(requests.filter(x=>x.u.includes('/completed-courses/toggle')).length,1);
  window.location.hash='/auth';await wait(()=>button('登出'),'logout');click('登出');
  await wait(()=>!localStorage.getItem('ntunhs_auth_token'),'token removed');

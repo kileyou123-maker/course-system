@@ -1,6 +1,60 @@
 html { scroll-behavior: smooth; }
 body { margin: 0; }
 * { box-sizing: border-box; }
+
+/* Short, decorative motion only. Data and controls remain immediately usable. */
+@keyframes planner-item-enter {
+  from { opacity: .78; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes planner-credit-enter {
+  from { transform: translateX(-100%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body {
+    transition: background-color 240ms ease, color 240ms ease;
+  }
+  .planner-shell .MuiPaper-root,
+  .planner-shell .MuiAppBar-root {
+    transition: background-color 240ms ease, color 240ms ease,
+                border-color 240ms ease, box-shadow 180ms ease;
+  }
+  .planner-shell .planner-course-card {
+    transition: transform 150ms cubic-bezier(.2, 0, 0, 1),
+                box-shadow 150ms ease, border-color 150ms ease,
+                background-color 240ms ease, color 240ms ease;
+  }
+  .planner-shell .planner-result-row {
+    transition: background-color 150ms ease;
+  }
+  .planner-shell .planner-course-card:focus-within {
+    box-shadow: 0 2px 10px rgb(49 130 87 / 15%);
+  }
+  .planner-shell .planner-schedule-entry,
+  .planner-shell .planner-feedback-entry {
+    animation: planner-item-enter 180ms cubic-bezier(.2, 0, 0, 1);
+  }
+  .planner-shell .planner-credit-progress .MuiLinearProgress-bar {
+    animation: planner-credit-enter 520ms cubic-bezier(.2, 0, 0, 1);
+    transition: transform 520ms cubic-bezier(.2, 0, 0, 1);
+  }
+  .planner-shell .planner-chevron {
+    transition: transform 220ms cubic-bezier(.2, 0, 0, 1);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .planner-shell .planner-course-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 14px rgb(49 130 87 / 15%);
+    }
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  .planner-shell *, .planner-shell *::before, .planner-shell *::after,
+  .MuiModal-root *, .MuiSnackbar-root * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
 }

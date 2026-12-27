@@ -1,5 +1,5 @@
-import { useState, useEffect, useId, useRef } from "react";
-import { ThemeProvider, createTheme, CssBaseline, Box, AppBar, Toolbar, Drawer, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Typography, Button, IconButton, TextField, FormControl, InputLabel, Select, MenuItem, Stack, Paper, Divider, Chip, Table, TableHead, TableBody, TableRow, TableCell, TableContainer, TablePagination, Dialog, DialogTitle, DialogContent, DialogActions, Snackbar, Alert, LinearProgress, CircularProgress, Checkbox, FormControlLabel, Accordion, AccordionSummary, AccordionDetails, Tabs, Tab, Tooltip, ToggleButton, ToggleButtonGroup, Avatar, Collapse, useMediaQuery } from "@mui/material";
+import { useState, useEffect, useId, useRef, useMemo } from "react";
+import { ThemeProvider, createTheme, CssBaseline, Box, AppBar, Toolbar, Drawer, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Typography, Button, IconButton, TextField, FormControl, InputLabel, Select, MenuItem, Stack, Paper, Divider, Chip, Table, TableHead, TableBody, TableRow, TableCell, TableContainer, TablePagination, Dialog, DialogTitle, DialogContent, DialogActions, Snackbar, Alert, LinearProgress, CircularProgress, Checkbox, FormControlLabel, Accordion, AccordionSummary, AccordionDetails, Tabs, Tab, Tooltip, ToggleButton, ToggleButtonGroup, Avatar, Collapse, Skeleton, useMediaQuery } from "@mui/material";
 import { Search, CalendarMonth, School, Settings, Person, Login, Logout, Menu as MenuIcon, Close, Add, Check, DeleteOutlined, EditOutlined, Share, ContentCopy, ExpandMore, ChevronLeft, DarkMode, LightMode, Language, FilterList, RestartAlt, ViewList, ViewModule, Schedule, LocationOn, BookmarkBorder, Bookmark, InfoOutlined, UploadFile, LockOutlined, Visibility, VisibilityOff } from "@mui/icons-material";
 const DAYS = [1, 2, 3, 4, 5, 6, 7],
   PERIODS = Array.from({
@@ -85,7 +85,9 @@ export default function MaterialWorkspace({
   const {
     darkMode
   } = c;
-  const theme = createTheme({
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const theme = useMemo(() => createTheme({
+    ...(reducedMotion ? { transitions: { duration: { shortest: 0, shorter: 0, short: 0, standard: 0, complex: 0, enteringScreen: 0, leavingScreen: 0 } } } : {}),
     palette: {
       mode: darkMode ? "dark" : "light",
       primary: {
@@ -129,14 +131,14 @@ export default function MaterialWorkspace({
         }
       }
     }
-  });
+  }), [darkMode, reducedMotion]);
   return <ThemeProvider theme={theme}>
       <CssBaseline />
-      <MaterialPlanner c={c} />
+      <MaterialPlanner c={c} reducedMotion={reducedMotion} />
     </ThemeProvider>;
 }
 function MaterialPlanner({
-  c
+  c, reducedMotion
 }) {
   const {
     lang,
@@ -232,6 +234,24 @@ function MaterialPlanner({
     [saving, setSaving] = useState(false),
     [authError, setAuthError] = useState("");
   const confirmLock = useRef(false);
+  const mainRef = useRef(null);
+  const motionPage = activeTab === "admin" ? `admin:${adminTab}` : activeTab;
+  // Animate only the newly displayed page. Never retain a previous/private
+  // page, remount controls, wait for an animation, or delay an API action.
+  useEffect(() => {
+    const node = mainRef.current;
+    if (reducedMotion || !node?.animate) return;
+    try {
+      const animation = node.animate(
+        [{ opacity: 0.86, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }],
+        { duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" }
+      );
+      return () => animation.cancel();
+    } catch {
+      // Motion is optional; unsupported browser implementations cannot
+      // break login or leave the workspace blank.
+    }
+  }, [motionPage, reducedMotion]);
   const names = zh ? ["", "週一", "週二", "週三", "週四", "週五", "週六", "週日"] : ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const title = {
     search: L("課程探索", "Explore courses"),
@@ -269,7 +289,7 @@ function MaterialPlanner({
     location.hash = `/${v}`;
     scrollTo({
       top: 0,
-      behavior: "smooth"
+      behavior: reducedMotion ? "auto" : "smooth"
     });
   };
   const filter = (key, value) => setFilters(p => ({
@@ -346,6 +366,20 @@ function MaterialPlanner({
     count
   }) => L(`${from}–${to}／共 ${count} 門`, `${from}–${to} of ${count}`)} getItemAriaLabel={v => ({ next: L("下一頁", "Next page"), previous: L("上一頁", "Previous page"), first: L("第一頁", "First page"), last: L("最後一頁", "Last page") })[v]} />;
   const isPreview = courseSource === "snapshot" || courseSource === "cache";
+  // Keep real/snapshot results visible when refreshing. Skeletons are
+  // decorative and only occupy a genuinely unknown result area.
+  const catalogSkeleton = loadingCourses && courseSource === "none" && (
+    <Stack className="planner-loading-skeleton" spacing={1.8} aria-hidden="true" sx={{ py: 1 }}>
+      {Array.from({ length: 4 }, (_, i) => <Stack key={i} direction="row" spacing={2} sx={{ minHeight: 50, alignItems: "center" }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Skeleton animation={reducedMotion ? false : "wave"} width="68%" height={24} />
+          <Skeleton animation={reducedMotion ? false : "wave"} width="42%" height={18} />
+        </Box>
+        <Skeleton animation={reducedMotion ? false : "wave"} variant="rounded" width={46} height={24} />
+        {wide && <Skeleton animation={reducedMotion ? false : "wave"} variant="rounded" width={110} height={24} />}
+      </Stack>)}
+    </Stack>
+  );
   const catalogNotice = <>
       {loadingCourses && <LinearProgress aria-label={L("載入即時課程", "Loading live courses")} />}
       {isPreview && <Alert sx={{ mt: loadingCourses ? 1 : 0, mb: 2 }} severity={courseError ? "warning" : "info"}
@@ -417,11 +451,11 @@ function MaterialPlanner({
             <Settings fontSize="small" />
           </ListItemIcon>
           <ListItemText primary={title.admin} />
-          <ExpandMore sx={{
+          <ExpandMore className="planner-chevron" sx={{
           transform: adminOpen ? "rotate(180deg)" : undefined
         }} />
         </ListItemButton>
-        <Collapse in={adminOpen}>
+        <Collapse in={adminOpen} timeout={reducedMotion ? 0 : 220}>
           <List disablePadding sx={{
           bgcolor: "action.hover",
           borderRadius: 1,
@@ -585,7 +619,7 @@ function MaterialPlanner({
           <Typography variant="h4">{scheduleStatus === "ready" || allSchedule.length ? scheduleStats.total : "—"}</Typography>
           <Typography color="text.secondary">/ 25 {L("學分", "cr")}</Typography>
         </Stack>
-        <LinearProgress variant="determinate" value={Math.min(100, scheduleStats.total * 4)} />
+        <LinearProgress className="planner-credit-progress" variant="determinate" aria-label={L("預排學分進度", "Planned credit progress")} value={Math.max(0, Math.min(100, scheduleStats.total * 4))} />
         <Stack direction="row" sx={{
         justifyContent: "space-between"
       }}>
@@ -610,7 +644,7 @@ function MaterialPlanner({
               {L("登入並開始規劃", "Sign in to plan")}
             </Button>
           </Stack> : schedule.length ? <List disablePadding>
-            {schedule.map(x => <ListItem key={x.id} disableGutters secondaryAction={<IconButton size="small" disabled={!canEditSchedule} onClick={() => remove(x)} aria-label={L(`移除 ${name(x)}`, `Remove ${name(x)}`)}>
+            {schedule.map(x => <ListItem className="planner-schedule-entry" key={x.id} disableGutters secondaryAction={<IconButton size="small" disabled={!canEditSchedule} onClick={() => remove(x)} aria-label={L(`移除 ${name(x)}`, `Remove ${name(x)}`)}>
                     <Close fontSize="small" />
                   </IconButton>}>
                 <ListItemText primary={<Button sx={{
@@ -640,7 +674,7 @@ function MaterialPlanner({
     const r = await handleAuthSubmit(e);
     if (r?.error) setAuthError(r.error);
   };
-  return <Box sx={{
+  return <Box className="planner-shell" sx={{
     display: "flex",
     minHeight: "100vh"
   }}>
@@ -666,7 +700,7 @@ function MaterialPlanner({
       }
     }}>
           {nav}
-        </Drawer> : <Drawer open={navOpen} onClose={() => setNavOpen(false)}>
+        </Drawer> : <Drawer open={navOpen} transitionDuration={reducedMotion ? 0 : { enter: 240, exit: 190 }} onClose={() => setNavOpen(false)}>
           {nav}
         </Drawer>}
       <Box sx={{
@@ -715,7 +749,7 @@ function MaterialPlanner({
             </Tooltip>
           </Toolbar>
         </AppBar>
-        <Box component="main" id="material-main" sx={{
+        <Box component="main" id="material-main" ref={mainRef} data-planner-page={motionPage} sx={{
         p: {
           xs: 2,
           md: 4
@@ -811,7 +845,7 @@ function MaterialPlanner({
                         {["ALL", ...meta.categories].map(v => <Tab key={v} value={v} label={v === "ALL" ? L("全部", "All") : category(v)} />)}
                       </Tabs>
                       {catalogNotice}
-                      {courseSource === "none" ? null : !courseResult.items.length ? <EmptyState text={isPreview
+                      {courseSource === "none" ? catalogSkeleton : !courseResult.items.length ? <EmptyState text={isPreview
                         ? L("暫存資料中沒有符合條件的課程；即時資料可能不同。", "No matching courses in the preview; live results may differ.")
                         : L("沒有符合條件的課程，試試放寬條件。", "No matching courses. Try broadening your filters.")}>
                           <Button variant="outlined" onClick={handleResetFilters}>
@@ -827,7 +861,7 @@ function MaterialPlanner({
                               </TableRow>
                             </TableHead>
                             <TableBody>
-                              {courseResult.items.map(x => <TableRow hover key={x.id}>
+                              {courseResult.items.map(x => <TableRow hover className="planner-result-row" key={x.id}>
                                   <TableCell sx={{
                             maxWidth: 320
                           }}>
@@ -869,7 +903,7 @@ function MaterialPlanner({
                             </TableBody>
                           </Table>
                         </TableContainer> : <Stack spacing={2}>
-                          {courseResult.items.map(x => <Paper variant="outlined" key={x.id} sx={{
+                          {courseResult.items.map(x => <Paper variant="outlined" className="planner-course-card" key={x.id} sx={{
                       p: 2
                     }}>
                               <Stack spacing={2}>
@@ -977,11 +1011,11 @@ function MaterialPlanner({
                           return <TableCell key={w} align="center" sx={{
                             height: 52
                           }}>
-                                      {x ? <Button size="small" onClick={() => setSelectedCourse(x)} sx={{
+                                      {x ? <Button key={x.id} className="planner-schedule-entry" size="small" onClick={() => setSelectedCourse(x)} sx={{
                               textAlign: "left"
                             }}>
                                           {name(x)}
-                                        </Button> : <Button size="small" color="inherit" aria-label={L(`${names[w]}第${p}節找課`, `Find ${names[w]} P${p} courses`)} onClick={() => findSlot(w, p)}>
+                                        </Button> : <Button key="empty" className="planner-schedule-entry" size="small" color="inherit" aria-label={L(`${names[w]}第${p}節找課`, `Find ${names[w]} P${p} courses`)} onClick={() => findSlot(w, p)}>
                                           ＋
                                         </Button>}
                                     </TableCell>;
@@ -994,7 +1028,7 @@ function MaterialPlanner({
                           {DAYS.map(d => <Tab key={d} value={d} label={names[d]} />)}
                         </Tabs>
                         <List>
-                          {schedule.filter(x => x.weekday === day).map(x => <ListItem key={x.id} secondaryAction={<IconButton aria-label={L(`移除 ${name(x)}`, `Remove ${name(x)}`)} disabled={!canEditSchedule} onClick={() => remove(x)}>
+                          {schedule.filter(x => x.weekday === day).map(x => <ListItem className="planner-schedule-entry" key={x.id} secondaryAction={<IconButton aria-label={L(`移除 ${name(x)}`, `Remove ${name(x)}`)} disabled={!canEditSchedule} onClick={() => remove(x)}>
                                     <DeleteOutlined />
                                   </IconButton>}>
                                 <ListItemText primary={<Button onClick={() => setSelectedCourse(x)}>
@@ -1059,7 +1093,7 @@ function MaterialPlanner({
                     gap: 1
                   }}>
                           <Typography>{label}</Typography>
-                          <LinearProgress variant="determinate" value={Math.min(100, current / target * 100)} />
+                          <LinearProgress className="planner-credit-progress" variant="determinate" aria-label={label} value={Math.max(0, Math.min(100, current / target * 100))} />
                           <Typography variant="body2" sx={{
                       textAlign: "right"
                     }}>
@@ -1120,6 +1154,7 @@ function MaterialPlanner({
                   {adminTab === "catalog" ? <Stack spacing={3}>
                       {filtersForm}
                       {catalogNotice}
+                      {catalogSkeleton}
                       {courseSource === "live" && <TableContainer>
                         <Table sx={{
                   minWidth: 600
@@ -1256,8 +1291,8 @@ function MaterialPlanner({
                           </>}
                         {!authReady && <Alert severity="info">{L("正在驗證先前的登入，後端啟動可能需要一點時間。", "Checking your saved session; the backend may be starting.")}</Alert>}
                         {sessionError && <Alert severity="warning" action={<Button color="inherit" disabled={authPending || !authReady} onClick={restoreSession}>{L("重試", "Retry")}</Button>}>{errorLabel(sessionError, zh)}</Alert>}
-                        {authError && <Alert severity="error">{errorLabel(authError, zh)}</Alert>}
-                        {authPending && <Alert severity="info">{L("正在與後端連線，請稍候；請勿重複提交。", "Connecting to the backend. Please wait and do not submit again.")}</Alert>}
+                        {authError && <Alert className="planner-feedback-entry" severity="error">{errorLabel(authError, zh)}</Alert>}
+                        {authPending && <Alert className="planner-feedback-entry" severity="info">{L("正在與後端連線，請稍候；請勿重複提交。", "Connecting to the backend. Please wait and do not submit again.")}</Alert>}
                         <Button variant="contained" type="submit" disabled={authPending || !authReady}>
                           {authPending ? <CircularProgress size={22} aria-label={L("處理中", "Processing")} /> : authMode === "login" ? L("登入", "Sign in") : L("註冊並登入", "Register and sign in")}
                         </Button>
@@ -1290,7 +1325,7 @@ function MaterialPlanner({
           </Stack>
         </Box>
       </Box>
-      <Dialog open={!!selectedCourse} onClose={() => setSelectedCourse(null)} fullWidth maxWidth="sm">
+      <Dialog transitionDuration={reducedMotion ? 0 : { enter: 220, exit: 160 }} open={!!selectedCourse} onClose={() => setSelectedCourse(null)} fullWidth maxWidth="sm">
         <DialogTitle sx={{
         pr: 7
       }}>
@@ -1347,7 +1382,7 @@ function MaterialPlanner({
           </Button>
         </DialogActions>
       </Dialog>
-      <Dialog open={!!selectedTeacher} onClose={() => setSelectedTeacher(null)} fullWidth maxWidth="sm">
+      <Dialog transitionDuration={reducedMotion ? 0 : { enter: 220, exit: 160 }} open={!!selectedTeacher} onClose={() => setSelectedTeacher(null)} fullWidth maxWidth="sm">
         <DialogTitle>
           {teacherName(selectedTeacher?.name, selectedTeacher?.name_en, zh)} {titleLabel(selectedTeacher?.title, zh)}
         </DialogTitle>
@@ -1373,7 +1408,7 @@ function MaterialPlanner({
           </Button>
         </DialogActions>
       </Dialog>
-      <Dialog open={!!user && !!shareUrl} onClose={() => setShareUrl("")} fullWidth>
+      <Dialog transitionDuration={reducedMotion ? 0 : { enter: 220, exit: 160 }} open={!!user && !!shareUrl} onClose={() => setShareUrl("")} fullWidth>
         <DialogTitle>{L("課表分享連結", "Schedule sharing link")}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{
@@ -1409,7 +1444,7 @@ function MaterialPlanner({
           </Button>
         </DialogActions>
       </Dialog>
-      <Dialog open={!!user && !!confirm} onClose={() => !saving && !busy && setConfirm(null)}>
+      <Dialog transitionDuration={reducedMotion ? 0 : { enter: 220, exit: 160 }} open={!!user && !!confirm} onClose={() => !saving && !busy && setConfirm(null)}>
         <DialogTitle>{confirm?.title}</DialogTitle>
         <DialogContent>
           <Typography>{confirm?.text}</Typography>
@@ -1434,7 +1469,7 @@ function MaterialPlanner({
           </Button>
         </DialogActions>
       </Dialog>
-      <Dialog open={isAdmin && (creating || !!editingCourse)} onClose={() => {
+      <Dialog transitionDuration={reducedMotion ? 0 : { enter: 220, exit: 160 }} open={isAdmin && (creating || !!editingCourse)} onClose={() => {
       if (busy) return;
       setCreating(false);
       setEditingCourse(null);
@@ -1455,7 +1490,7 @@ function MaterialPlanner({
         }} />
         </DialogContent>
       </Dialog>
-      <Snackbar open={!!toast} autoHideDuration={5500} onClose={() => setToast(null)} anchorOrigin={{
+      <Snackbar transitionDuration={reducedMotion ? 0 : { enter: 220, exit: 160 }} open={!!toast} autoHideDuration={5500} onClose={() => setToast(null)} anchorOrigin={{
       vertical: "bottom",
       horizontal: "center"
     }}>
