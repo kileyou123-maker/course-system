@@ -1,0 +1,19 @@
+# Existing free course-planner web service; PostgreSQL already exists in the same workspace.
+# Render injects the connection string privately. Never store the value in Git.
+services:
+  - type: web
+    name: ntunhs-planner
+    runtime: node
+    repo: https://github.com/kileyou123-maker/course-system
+    branch: main
+    region: singapore
+    plan: free
+    autoDeployTrigger: commit
+    buildCommand: cd ntunhs-planner && npm ci && npm --prefix client ci && VITE_BACKEND_MODE=upstream npm run build
+    startCommand: node ntunhs-planner/server/hosted-render.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ntunhs-planner-db
+          property: connectionString
