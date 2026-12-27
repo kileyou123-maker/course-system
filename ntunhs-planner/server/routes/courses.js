@@ -1,8 +1,10 @@
 import express from 'express';
 import { db, computePeriodMask } from '../db.js';
 import { optionalAuth, requireAdmin } from '../middleware/auth.js';
+import { apiLimiter } from '../middleware/rateLimit.js';
 
 const router = express.Router();
+router.use(apiLimiter);
 
 function parseCredits(value, fallback = 2) {
   const credits = Number.parseInt(value, 10);

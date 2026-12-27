@@ -2,8 +2,10 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { db } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
+import { apiLimiter } from '../middleware/rateLimit.js';
 
 const router = express.Router();
+router.use(apiLimiter);
 
 router.get('/', requireAuth, (req, res) => {
   const rows = db

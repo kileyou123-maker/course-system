@@ -4,9 +4,9 @@ import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
 
 import { initDatabase } from './db.js';
+import { apiLimiter, authLimiter } from './middleware/rateLimit.js';
 import authRoutes from './routes/auth.js';
 import courseRoutes from './routes/courses.js';
 import scheduleRoutes from './routes/schedule.js';
@@ -52,26 +52,12 @@ app.use(
 
 app.use(express.json({ limit: '1mb' }));
 
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 300,
-  standardHeaders: true,
-  legacyHeaders: false
-});
-
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false
-});
-
-app.use('/api', apiLimiter);
-app.use('/api/auth', authLimiter, authRoutes);
+// courses/schedule routers apply apiLimiter themselves so each handler chain is visibly rate-limited.
+app.use('/api/auth', apiLimiter, authLimiter, authRoutes);
 app.use('/api/courses', courseRoutes);
 app.use('/api/schedule', scheduleRoutes);
 
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', apiLimiter, (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
