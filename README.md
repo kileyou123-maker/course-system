@@ -144,3 +144,12 @@ GitHub Pages 建置時（`npm run build`）從版本庫既有的 `server/seed_hi
 - 組員修正來源：[mochi0821/course-system-main](https://github.com/mochi0821/course-system-main) (commit `f6fa6aa700f57fdc870c6b750d8bf788474f7f62`)，[原始安全掃描](https://github.com/mochi0821/course-system-main/actions/runs/49304660349)。
 - 本倉庫保留原有 Git 歷史與其他子專案；團隊成員應依實際工作提交與署名。
 - [掃描與測試](https://github.com/kileyou123-maker/course-system/actions/workflows/sast.yml)；[資安報告](./SAST_SECURITY_REPORT.md)。
+
+## 團隊成員分工
+
+| 姓名 | 學號 | GitHub 帳號 | 主要負責項目 |
+| 黃玥慈 | 132214205 | — |
+| 曾珈薰 | 132214230 | — | 
+| 謝吉茂 | 132214207 | — |
+| 孫語婕 | 132214246 | — | 
+| 洪思玄 | 132214235 | `mochi0821` | 資安弱點修正（CodeQL / npm audit）、課程資料整理、文件與測試驗證 |
