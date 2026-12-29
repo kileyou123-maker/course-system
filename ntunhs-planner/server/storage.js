@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { db as sqlite, initDatabase } from './db.js';
+import { db as sqlite, initDatabase, hashPassword } from './db.js';
 
 const postgres = !!process.env.DATABASE_URL;
 const pool = postgres ? new pg.Pool({
@@ -90,6 +90,26 @@ async function seedRows(client, table, rows) {
   }
   if (columns.includes('id')) await client.query("SELECT setval(pg_get_serial_sequence($1, 'id'), COALESCE((SELECT MAX(id) FROM " + table + "), 1), true)", [table]);
 }
+// A deployment owner can rotate only the reserved demo administrator's password.
+// Each explicit reset ID is consumed once in the same database transaction.
+// No student, course, schedule, or other account is updated.
+async function applyDemoAdminReset(client) {
+  const resetId = process.env.DEMO_ADMIN_RESET_ID;
+  if (!resetId) return;
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(resetId)) throw new Error('Invalid administrator reset ID');
+  const key = 'demo-admin-reset:' + resetId;
+  const prior = await client.query('SELECT 1 FROM planner_seed_state WHERE key = $1', [key]);
+  if (prior.rowCount) return;
+  const password = process.env.DEMO_ADMIN_PASSWORD;
+  if (!password || password.length < 12 || password.length > 128) {
+    throw new Error('Administrator reset requires a server-only password of 12–128 characters');
+  }
+  const account = await client.query("SELECT id FROM users WHERE username = $1 AND role = $2 FOR UPDATE", ['admin01', 'admin']);
+  if (account.rowCount !== 1) throw new Error('Reserved administrator account is missing');
+  await client.query('UPDATE users SET password_hash = $1 WHERE id = $2 AND role = $3',
+    [hashPassword(password), account.rows[0].id, 'admin']);
+  await client.query('INSERT INTO planner_seed_state (key) VALUES ($1)', [key]);
+}
 export async function initializeStorage() {
   if (!postgres) { initDatabase(); return; }
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Error('Persistent mode requires a server-only JWT secret of at least 32 characters');
@@ -114,6 +134,7 @@ export async function initializeStorage() {
       await seedRows(client, 'user_schedules', sqlite.prepare('SELECT * FROM user_schedules').all().filter(row => userIds.has(row.user_id)));
       await client.query("INSERT INTO planner_seed_state (key) VALUES ('catalog-v1')");
     }
+    await applyDemoAdminReset(client);
   });
 }
 export async function storageHealth() {

@@ -121,7 +121,7 @@ GitHub Pages 發布靜態 React 前端（`/course-system/`），Render 提供 AP
 - **Root Directory**：倉庫根目錄
 - **Build Command**：`cd ntunhs-planner && npm ci && npm --prefix client ci && npm run build`
 - **Start Command**：`node ntunhs-planner/server/hosted-render.mjs`
-- **Environment Variables**：`NODE_VERSION=24`、`DATABASE_URL`（Render PostgreSQL Internal URL）、`JWT_SECRET`（至少 32 字元的隨機值）、`CLIENT_ORIGIN=https://kileyou123-maker.github.io`、選填 `DEMO_STUDENT_PASSWORD` 與 `DEMO_ADMIN_PASSWORD`（初始化示範帳號）。
+- **Environment Variables**：`NODE_VERSION=24`、`DATABASE_URL`（Render PostgreSQL Internal URL）、`JWT_SECRET`（至少 32 字元的隨機值）、`CLIENT_ORIGIN=https://kileyou123-maker.github.io`、選填 `DEMO_STUDENT_PASSWORD` 與 `DEMO_ADMIN_PASSWORD`（初始化示範帳號）。如需重設既有 PostgreSQL 管理員 `admin01`，在 Render 的環境變數設定新 `DEMO_ADMIN_PASSWORD`（至少 12 字元）及唯一 `DEMO_ADMIN_RESET_ID` 後重新部署；相同重設 ID 僅執行一次，其他帳號及課程、個人課表不受影響。密碼不得寫入版本庫。
 - PostgreSQL 免費方案有期限，僅供本次期末展示；如未配置 `DATABASE_URL`，Hosted 入口仍沿用舊代理，不能視為已切換。SQLite 僅供本機開發與測試，無持久磁碟的免費 Render 不應儲存正式帳號。
 
 ### 免費部署的課程查詢效能

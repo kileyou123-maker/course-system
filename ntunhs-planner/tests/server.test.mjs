@@ -233,3 +233,26 @@ test('self-registration, duplicate submission, role escalation, and restart pers
   assert.ok((await request('/schedule', { token: login.data.token })).data.items.some(c => c.id === item.id));
   assert.equal((await request('/schedule', { token })).status, 200);
 });
+
+
+test('persistent administrator credential rotation changes only admin01 once per reset ID', { skip: !pgTestUrl }, async () => {
+  const initialStudent = await request('/auth/login', { method: 'POST', body: { username: 'student01', password } });
+  assert.equal(initialStudent.status, 200);
+  const initialCourses = (await request('/courses?semester=ALL')).data.total;
+  const rotated = randomBytes(20).toString('hex');
+  const resetId = 'test-' + runId;
+  await new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
+  runtimeEnv.DEMO_ADMIN_PASSWORD = rotated;
+  runtimeEnv.DEMO_ADMIN_RESET_ID = resetId;
+  await startServer();
+  assert.equal((await request('/auth/login', { method: 'POST', body: { username: 'admin01', password } })).status, 401);
+  const login = await request('/auth/login', { method: 'POST', body: { username: 'admin01', password: rotated } });
+  assert.equal(login.status, 200);
+  assert.equal(login.data.user.role, 'admin');
+  assert.equal((await request('/auth/login', { method: 'POST', body: { username: 'student01', password } })).status, 200);
+  assert.equal((await request('/courses?semester=ALL')).data.total, initialCourses);
+  await new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
+  runtimeEnv.DEMO_ADMIN_PASSWORD = randomBytes(20).toString('hex');
+  await startServer();
+  assert.equal((await request('/auth/login', { method: 'POST', body: { username: 'admin01', password: rotated } })).status, 200);
+});
