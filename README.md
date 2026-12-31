@@ -150,9 +150,11 @@ GitHub Pages 建置時（`npm run build`）從版本庫既有的 `server/seed_hi
 | 姓名 | 學號 | GitHub 帳號 | 主要負責項目 |
 | --- | --- | --- | --- |
 | 黃玥慈 | 132214205 | `kileyou123-maker` | 第二版系統架構建立（GitHub Pages + Render + PostgreSQL）、核心功能整合、Bug 修復與回歸測試、雲端部署維護 |
-| 曾珈薰 | 132214230 | — | — |
-| 謝吉茂 | 132214207 | — | — |
-| 孫語婕 | 132214246 | — | — |
-| 洪思玄 | 132214235 | `mochi0821` | 早期全端開發與課程資料整理（[ntunhs-course-system-web](https://github.com/mochi0821/ntunhs-course-system-web)）、資安弱點修正與掃描清零（CodeQL / npm audit，[course-system-main](https://github.com/mochi0821/course-system-main)）、文件撰寫與測試驗證 |
+
+| 曾珈薰 | 132214230 | — | 期末專題口頭報告 |
+| 謝吉茂 | 132214207 | — | 期末專題口頭報告（負責簡報 3 頁） |
+| 孫語婕 | 132214246 | — | 期末專題書面報告撰寫、口頭報告 |
+| 洪思玄 | 132214235 | `mochi0821` | 早期全端開發與課程資料整理（[ntunhs-course-system-web](https://github.com/mochi0821/ntunhs-course-system-web)）、資安弱點修正與掃描清零（CodeQL / npm audit，[course-system-main](https://github.com/mochi0821/course-system-main)）、簡報製作（21 頁）、文件撰寫與測試驗證 |
 
 > 說明：部分前期開發與資安修正先於個人倉庫完成並驗證，再整合至本主倉庫，故 GitHub `Contributors` 統計圖表未完整反映全部歷史修改行數；上述連結可供查驗原始 Commit 紀錄與掃描結果。
+> 非程式開發組員負責書面報告與口頭報告，其貢獻記錄於期末報告文件，未反映於 Git commit。
