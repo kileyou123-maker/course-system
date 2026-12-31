@@ -148,8 +148,11 @@ GitHub Pages 建置時（`npm run build`）從版本庫既有的 `server/seed_hi
 ## 團隊成員分工
 
 | 姓名 | 學號 | GitHub 帳號 | 主要負責項目 |
-| 黃玥慈 | 132214205 | — |
-| 曾珈薰 | 132214230 | — | 
-| 謝吉茂 | 132214207 | — |
-| 孫語婕 | 132214246 | — | 
-| 洪思玄 | 132214235 | `mochi0821` | 資安弱點修正（CodeQL / npm audit）、課程資料整理、文件與測試驗證 |
+| --- | --- | --- | --- |
+| 黃玥慈 | 132214205 | `kileyou123-maker` | 第二版系統架構建立（GitHub Pages + Render + PostgreSQL）、核心功能整合、Bug 修復與回歸測試、雲端部署維護 |
+| 曾珈薰 | 132214230 | — | — |
+| 謝吉茂 | 132214207 | — | — |
+| 孫語婕 | 132214246 | — | — |
+| 洪思玄 | 132214235 | `mochi0821` | 早期全端開發與課程資料整理（[ntunhs-course-system-web](https://github.com/mochi0821/ntunhs-course-system-web)）、資安弱點修正與掃描清零（CodeQL / npm audit，[course-system-main](https://github.com/mochi0821/course-system-main)）、文件撰寫與測試驗證 |
+
+> 說明：部分前期開發與資安修正先於個人倉庫完成並驗證，再整合至本主倉庫，故 GitHub `Contributors` 統計圖表未完整反映全部歷史修改行數；上述連結可供查驗原始 Commit 紀錄與掃描結果。
